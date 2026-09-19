@@ -1,5 +1,5 @@
 const mailJetConf = require('../MailConfig');
-const twilioConfig = require('../twilioConfig');
+const { sendWhatsAppOtp, sendWhatsAppBookingConfirmation } = require('./whatsappHelper');
 const {
     buildRegisterOtpHtml,
     buildForgotPasswordOtpHtml,
@@ -13,11 +13,32 @@ const {
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || process.env.MJ_FROM_EMAIL || 'sundarban.deltasafari@gmail.com';
 const ADMIN_NAME = 'Delta Safari Operations';
 
-const sendOtp = (toEmail, toName, otp, type) => {
+const sendOtp = (toIdentifier, toName, otp, type, channel = null) => {
     const appName = process.env.APP_NAME || 'Delta Safari';
     const recipientName = toName || 'Valued Traveler';
 
-    if (validateEmail(toEmail)) {
+    const isEmail = validateEmail(toIdentifier);
+    const isPhone = isValidPhoneNumber(toIdentifier) || (!isEmail && /^\+?[0-9]{10,14}$/.test(String(toIdentifier).replace(/[\s-]/g, '')));
+
+    // If channel is explicitly whatsapp or identifier is phone number, send via WhatsApp
+    if (channel === 'whatsapp' || (!isEmail && isPhone)) {
+        sendWhatsAppOtp(toIdentifier, recipientName, otp, type)
+            .then((result) => {
+                if (result?.success) {
+                    console.log(`[WhatsApp] OTP sent successfully to ${toIdentifier} (MessageId: ${result.messageId || 'N/A'})`);
+                } else {
+                    console.error(`[WhatsApp Failure] OTP failed for ${toIdentifier}:`, result?.error || 'Unknown error');
+                }
+                return result;
+            })
+            .catch((err) => {
+                console.error("[WhatsApp Error] sendOtp Error:", err?.message || err);
+                return false;
+            });
+        return;
+    }
+
+    if (isEmail) {
         let subject = `Verify Registration - ${appName}`;
         let html = buildRegisterOtpHtml(otp, recipientName);
 
@@ -29,20 +50,18 @@ const sendOtp = (toEmail, toName, otp, type) => {
             html = buildLoginOtpHtml(otp, recipientName);
         }
 
-        mailJetConf(toEmail, recipientName, subject, html)
+        mailJetConf(toIdentifier, recipientName, subject, html)
             .then((result) => {
-                console.log(`[Email] OTP email sent successfully to ${toEmail}`);
+                console.log(`[Email] OTP email sent successfully to ${toIdentifier}`);
                 return true;
             })
             .catch((err) => {
                 console.error("[Email Error] sendOtp Error:", err?.message || err);
                 return false;
             });
-    } else if (isValidPhoneNumber(toEmail)) {
-        const smsSubject = type === 'reset' ? `Reset Password OTP for ${appName} is ${otp}` : `Register OTP for ${appName} is ${otp}`;
-        twilioConfig(toEmail, smsSubject).then(() => true).catch(() => false);
     }
 };
+
 
 /**
  * Sends official booking invoice to BOTH Logged-in User and Admin upon Razorpay payment confirmation.
@@ -80,6 +99,18 @@ const sendPaidBookingInvoiceDualEmail = (userEmail, userName, bookingData) => {
                 console.error(`[Email Error] Failed to send invoice copy to admin (${ADMIN_EMAIL}):`, err?.message || err);
             });
     }
+
+    // 3. Send WhatsApp booking confirmation if customer phone number is available
+    const customerPhone = bookingData.customer_phone || bookingData.phone || bookingData.whatsapp_number || bookingData.user_phone || bookingData.user_account_phone;
+    if (customerPhone) {
+        sendWhatsAppBookingConfirmation(customerPhone, recipientName, bookingData)
+            .then(() => {
+                console.log(`[WhatsApp] Booking confirmation sent to ${customerPhone} for Booking #${bookingId}`);
+            })
+            .catch((err) => {
+                console.error(`[WhatsApp Error] Failed to send booking confirmation to ${customerPhone}:`, err?.message || err);
+            });
+    }
 };
 
 /**
@@ -103,9 +134,22 @@ const sendAdminBookingInquiryEmail = (bookingData) => {
 };
 
 const sendBookingConfirmationEmail = (toEmail, toName, bookingData) => {
+    const recipientName = toName || bookingData?.customer_name || 'Valued Traveler';
+    const bookingId = bookingData?.id || bookingData?.booking_id || `BK-${Date.now().toString().slice(-6)}`;
+
+    // Send WhatsApp confirmation if phone number is present
+    const customerPhone = bookingData?.customer_phone || bookingData?.phone || bookingData?.whatsapp_number || bookingData?.user_account_phone;
+    if (customerPhone) {
+        sendWhatsAppBookingConfirmation(customerPhone, recipientName, bookingData)
+            .then(() => {
+                console.log(`[WhatsApp] Booking confirmation sent to ${customerPhone}`);
+            })
+            .catch((err) => {
+                console.error("[WhatsApp Error] sendBookingConfirmation WhatsApp Error:", err?.message || err);
+            });
+    }
+
     if (!validateEmail(toEmail)) return;
-    const recipientName = toName || 'Valued Traveler';
-    const bookingId = bookingData.id || bookingData.booking_id || `BK-${Date.now().toString().slice(-6)}`;
     const subject = `Booking Confirmation #${bookingId} - Delta Safari`;
     const html = buildBookingConfirmationHtml(bookingData, recipientName);
 

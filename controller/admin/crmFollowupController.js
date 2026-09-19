@@ -9,6 +9,14 @@ const {
     getSingleLeadFollowupModel
 } = require('../../model/admin/crmFollowupModel');
 const connection = require('../../Connection');
+const { sendWhatsAppCloudMessage, normalizePhoneNumber } = require('../../helper/whatsappHelper');
+const { 
+    getNextInvoiceNumberModel, 
+    getWhatsAppTemplatesModel, 
+    renderWhatsAppTemplate, 
+    createInvoiceModel 
+} = require('../../model/admin/invoiceModel');
+const { saveWhatsAppOutgoingMessage } = require('../../model/admin/whatsappModel');
 
 /**
  * Save / Update Lead Follow-up
@@ -35,7 +43,8 @@ const saveLeadFollowup = asyncHandler(async (req, res, next) => {
             package_name,
             package_rate,
             extra_note,
-            next_followup_date
+            next_followup_date,
+            is_converted
         } = req.body;
 
         if (!contact_id) {
@@ -57,7 +66,7 @@ const saveLeadFollowup = asyncHandler(async (req, res, next) => {
                 return res.status(404).json({ status: false, msg: 'Contact not found.' });
             }
 
-            if (contact.assigned_to !== currentUserId) {
+            if (contact.assigned_to && contact.assigned_to !== currentUserId) {
                 return res.status(403).json({ status: false, msg: 'Unauthorized: You can only manage follow-ups for leads assigned to you.' });
             }
         }
@@ -82,6 +91,7 @@ const saveLeadFollowup = asyncHandler(async (req, res, next) => {
             package_rate,
             extra_note,
             next_followup_date,
+            is_converted,
             admin_user_id: currentUserId
         });
 
@@ -115,7 +125,15 @@ const markLeadConverted = asyncHandler(async (req, res, next) => {
             number_of_persons,
             total_rooms,
             rooms,
-            room_details
+            room_details,
+            // Confirm Booking fields:
+            confirm_booking,
+            advance_amount,
+            due_amount,
+            food_type,
+            pickup_drop,
+            template_id,
+            invoice_no
         } = req.body;
 
         if (!contact_id) {
@@ -125,21 +143,20 @@ const markLeadConverted = asyncHandler(async (req, res, next) => {
         const isSuperAdmin = req.user?.admin === 1;
         const currentUserId = req.user?.id;
 
-        // Verify assignment for regular staff admins
-        if (!isSuperAdmin) {
-            const contact = await new Promise((resolve) => {
-                connection.query(`SELECT id, assigned_to FROM whatsapp_contacts WHERE id = ? LIMIT 1`, [contact_id], (err, rows) => {
-                    resolve(rows && rows.length > 0 ? rows[0] : null);
-                });
+        // Fetch contact details
+        const contact = await new Promise((resolve) => {
+            connection.query(`SELECT id, wa_id, name, assigned_to FROM whatsapp_contacts WHERE id = ? LIMIT 1`, [contact_id], (err, rows) => {
+                resolve(rows && rows.length > 0 ? rows[0] : null);
             });
+        });
 
-            if (!contact) {
-                return res.status(404).json({ status: false, msg: 'Contact not found.' });
-            }
+        if (!contact) {
+            return res.status(404).json({ status: false, msg: 'Contact not found.' });
+        }
 
-            if (contact.assigned_to !== currentUserId) {
-                return res.status(403).json({ status: false, msg: 'Unauthorized: You can only manage leads assigned to you.' });
-            }
+        // Verify assignment for regular staff admins
+        if (!isSuperAdmin && contact.assigned_to !== currentUserId) {
+            return res.status(403).json({ status: false, msg: 'Unauthorized: You can only manage leads assigned to you.' });
         }
 
         const result = await markLeadConvertedModel({
@@ -160,10 +177,143 @@ const markLeadConverted = asyncHandler(async (req, res, next) => {
             admin_user_id: currentUserId
         });
 
+        let invoiceCreated = null;
+        let whatsappSent = false;
+        let renderedMessage = '';
+
+        if (confirm_booking) {
+            try {
+                // Determine or generate official Invoice / Booking Reference Number
+                let finalInvoiceNo = (invoice_no || '').trim();
+                if (!finalInvoiceNo) {
+                    try {
+                        const nextData = await getNextInvoiceNumberModel();
+                        finalInvoiceNo = nextData?.invoice_no || `DS-${Date.now().toString().slice(-5)}`;
+                    } catch (errInv) {
+                        finalInvoiceNo = `DS-${Date.now().toString().slice(-5)}`;
+                    }
+                }
+
+                // Format Rooms Description
+                const roomsArr = Array.isArray(rooms || room_details) ? (rooms || room_details) : [];
+                const roomsSummary = roomsArr.length > 0
+                    ? `${roomsArr.length} Room(s) (${roomsArr.map((r, i) => `Room #${i+1}: ${r.type === 'ac' ? 'AC' : 'Non-AC'}`).join(', ')})`
+                    : `${total_rooms || 1} Room(s)`;
+
+                // Format Pax Description
+                const parsedAdults = parseInt(adults || 0, 10);
+                const parsedChildren = parseInt(children || 0, 10);
+                const parsedInfants = parseInt(infants || 0, 10);
+                const calcTotalPax = number_of_persons || (parsedAdults + parsedChildren + parsedInfants) || 1;
+                const paxSummary = `${calcTotalPax} Persons (${parsedAdults} Adults${parsedChildren > 0 ? `, ${parsedChildren} Children` : ''}${parsedInfants > 0 ? `, ${parsedInfants} Infants` : ''})`;
+
+                const totalAmount = parseFloat(converted_amount) || 0;
+                const discountVal = parseFloat(extra_discount) || 0;
+                const advanceVal = parseFloat(advance_amount) || 0;
+                const dueVal = due_amount !== undefined && due_amount !== null && due_amount !== ''
+                    ? parseFloat(due_amount)
+                    : Math.max(0, totalAmount - advanceVal);
+
+                const todayFormatted = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+                const travelDateText = travel_date ? new Date(travel_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'As scheduled';
+
+                // 1. Create invoice in crm_invoices
+                try {
+                    invoiceCreated = await createInvoiceModel({
+                        invoice_no: finalInvoiceNo,
+                        invoice_date: todayFormatted,
+                        contact_id: contact.id,
+                        customer_name: contact.name || 'Valued Guest',
+                        customer_phone: contact.wa_id,
+                        pickup_drop: pickup_drop || 'Canning',
+                        package_name: package_name || 'Sundarban Safari Tour',
+                        number_of_pax: calcTotalPax,
+                        room_required: roomsSummary,
+                        food_preference: food_type || 'Standard Veg & Non-Veg Menu',
+                        departure_date_text: travelDateText,
+                        subtotal: totalAmount,
+                        discount_amount: discountVal,
+                        advance_received: advanceVal,
+                        total_due_amount: dueVal,
+                        payment_status: dueVal <= 0 ? 'paid' : (advanceVal > 0 ? 'partial' : 'unpaid'),
+                        send_whatsapp: false
+                    }, currentUserId);
+                } catch (invErr) {
+                    console.error('[Convert Lead Auto-Invoice Error]:', invErr.message || invErr);
+                }
+
+                // 2. Fetch Confirm Booking WhatsApp Template
+                const allTemplates = await getWhatsAppTemplatesModel({ category: 'invoice' });
+                let confirmTemplate = null;
+                if (template_id) {
+                    confirmTemplate = allTemplates.find(t => t.id === Number(template_id));
+                }
+                if (!confirmTemplate) {
+                    confirmTemplate = allTemplates.find(t => t.name === 'confirm_booking' || t.name === 'Confirm Booking' || t.title?.toLowerCase().includes('confirm')) || allTemplates[0];
+                }
+
+                if (confirmTemplate?.template_text) {
+                    renderedMessage = renderWhatsAppTemplate(confirmTemplate.template_text, {
+                        customer_name: contact.name,
+                        lead_name: contact.name,
+                        invoice_no: finalInvoiceNo,
+                        invoice_date: todayFormatted,
+                        booking_date: todayFormatted,
+                        package_name: package_name || 'Sundarban Safari Tour',
+                        travel_date: travelDateText,
+                        departure_date_text: travelDateText,
+                        number_of_pax: calcTotalPax,
+                        members: paxSummary,
+                        pax: paxSummary,
+                        room_required: roomsSummary,
+                        rooms: roomsSummary,
+                        food_preference: food_type || 'Standard Veg & Non-Veg Menu',
+                        food_type: food_type || 'Standard Veg & Non-Veg Menu',
+                        food: food_type || 'Standard Veg & Non-Veg Menu',
+                        pickup_drop: pickup_drop || 'Canning',
+                        pickup: pickup_drop || 'Canning',
+                        total_amount: totalAmount,
+                        subtotal: totalAmount,
+                        discount_amount: discountVal,
+                        discount: discountVal,
+                        extra_discount: discountVal,
+                        advance_received: advanceVal,
+                        advance_amount: advanceVal,
+                        advance: advanceVal,
+                        total_due_amount: dueVal,
+                        due_amount: dueVal,
+                        due: dueVal
+                    });
+
+                    const cleanPhone = normalizePhoneNumber(contact.wa_id);
+                    const cloudRes = await sendWhatsAppCloudMessage(cleanPhone, renderedMessage);
+                    whatsappSent = cloudRes?.success || false;
+
+                    // Log in CRM Outgoing Message History
+                    await saveWhatsAppOutgoingMessage({
+                        contactId: contact.id,
+                        messageId: cloudRes?.messageId || null,
+                        messageText: renderedMessage
+                    });
+                }
+            } catch (errConfirm) {
+                console.error('[Confirm Booking WhatsApp Dispatch Error]:', errConfirm.message || errConfirm);
+            }
+        }
+
         return res.status(200).json({
             status: true,
-            msg: '🎉 Lead marked as Converted successfully! Follow-up moved to Converted section.',
-            data: result
+            msg: confirm_booking 
+                ? (whatsappSent 
+                    ? `🎉 Booking CONFIRMED! Official WhatsApp confirmation delivered to ${contact.name}!` 
+                    : `🎉 Booking CONFIRMED! Follow-up moved to Converted and confirmation logged in chat.`)
+                : '🎉 Lead marked as Converted successfully! Follow-up moved to Converted section.',
+            data: {
+                ...result,
+                invoice: invoiceCreated,
+                whatsapp_sent: whatsappSent,
+                rendered_message: renderedMessage
+            }
         });
     } catch (error) {
         next(error);

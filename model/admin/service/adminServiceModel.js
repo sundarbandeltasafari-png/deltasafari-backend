@@ -672,9 +672,32 @@ async function getAdminDashboardStatsModel(timeframe = '6m') {
 // Holiday Enquiries Admin Models
 function getAllHolidayEnquiriesModel() {
     return new Promise((resolve, reject) => {
-        connection.query('SELECT * FROM holiday_enquiries ORDER BY id DESC', (err, rows) => {
+        const sql = `
+            SELECT holiday_enquiries.*, 
+                   COALESCE(holiday_enquiries.whatsapp_lead_id, MAX(wc.id)) AS whatsapp_lead_id,
+                   MAX(wc.wa_id) AS whatsapp_phone
+            FROM holiday_enquiries 
+            LEFT JOIN whatsapp_contacts wc ON (
+                (holiday_enquiries.whatsapp_lead_id IS NOT NULL AND holiday_enquiries.whatsapp_lead_id = wc.id)
+                OR (
+                    holiday_enquiries.phone IS NOT NULL 
+                    AND holiday_enquiries.phone != '' 
+                    AND (
+                        wc.wa_id = REGEXP_REPLACE(holiday_enquiries.phone, '[^0-9]', '') COLLATE utf8mb4_unicode_ci
+                        OR wc.wa_id = CONCAT('91', REGEXP_REPLACE(holiday_enquiries.phone, '[^0-9]', '')) COLLATE utf8mb4_unicode_ci
+                    )
+                )
+            )
+            GROUP BY holiday_enquiries.id
+            ORDER BY holiday_enquiries.id DESC
+        `;
+        connection.query(sql, (err, rows) => {
             if (err) {
-                reject(new Error("Something went wrong in database!" + err?.message));
+                connection.query('SELECT * FROM holiday_enquiries ORDER BY id DESC', (fbErr, fbRows) => {
+                    if (fbErr) return reject(new Error("Something went wrong in database!" + fbErr?.message));
+                    resolve(JSON.parse(JSON.stringify(fbRows || [])));
+                });
+                return;
             }
             if (rows) {
                 resolve(JSON.parse(JSON.stringify(rows)));
@@ -687,9 +710,32 @@ function getAllHolidayEnquiriesModel() {
 
 function getParticularHolidayEnquiryModel(id) {
     return new Promise((resolve, reject) => {
-        connection.query('SELECT * FROM holiday_enquiries WHERE id = ?', [id], (err, rows) => {
+        const sql = `
+            SELECT holiday_enquiries.*, 
+                   COALESCE(holiday_enquiries.whatsapp_lead_id, MAX(wc.id)) AS whatsapp_lead_id,
+                   MAX(wc.wa_id) AS whatsapp_phone
+            FROM holiday_enquiries 
+            LEFT JOIN whatsapp_contacts wc ON (
+                (holiday_enquiries.whatsapp_lead_id IS NOT NULL AND holiday_enquiries.whatsapp_lead_id = wc.id)
+                OR (
+                    holiday_enquiries.phone IS NOT NULL 
+                    AND holiday_enquiries.phone != '' 
+                    AND (
+                        wc.wa_id = REGEXP_REPLACE(holiday_enquiries.phone, '[^0-9]', '') COLLATE utf8mb4_unicode_ci
+                        OR wc.wa_id = CONCAT('91', REGEXP_REPLACE(holiday_enquiries.phone, '[^0-9]', '')) COLLATE utf8mb4_unicode_ci
+                    )
+                )
+            )
+            WHERE holiday_enquiries.id = ?
+            GROUP BY holiday_enquiries.id
+        `;
+        connection.query(sql, [id], (err, rows) => {
             if (err) {
-                reject(new Error("Something went wrong in database!" + err?.message));
+                connection.query('SELECT * FROM holiday_enquiries WHERE id = ?', [id], (fbErr, fbRows) => {
+                    if (fbErr) return reject(new Error("Something went wrong in database!" + fbErr?.message));
+                    resolve(JSON.parse(JSON.stringify(fbRows || [])));
+                });
+                return;
             }
             if (rows) {
                 resolve(JSON.parse(JSON.stringify(rows)));

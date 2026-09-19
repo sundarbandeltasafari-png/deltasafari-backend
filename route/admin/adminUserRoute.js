@@ -17,7 +17,9 @@ const {
     getParticularAdminUser,
     updateAdminUser,
     releaseWalletPayout,
-    processWithdrawalRequest
+    processWithdrawalRequest,
+    getAllWithdrawalRequests,
+    updateUserBankDetails
 } = require('../../controller/admin/users/adminUserController');
 const { getPermisionMainRoute, createPermision, getPermisions, getParticularPermisions, editPermision, deletePermision } = require('../../controller/admin/users/adminPermisionController');
 
@@ -46,6 +48,8 @@ router.route('/usersStatus').get(adminAuthMiddleWare, userStatus);
 router.route('/getUserSearch').post(adminAuthMiddleWare, getSearchUsers);
 router.route('/releaseWalletPayout').post(adminAuthMiddleWare, releaseWalletPayout);
 router.route('/processWithdrawalRequest').post(adminAuthMiddleWare, processWithdrawalRequest);
+router.route('/getAllWithdrawalRequests').get(adminAuthMiddleWare, getAllWithdrawalRequests).post(adminAuthMiddleWare, getAllWithdrawalRequests);
+router.route('/updateUserBankDetails').post(adminAuthMiddleWare, updateUserBankDetails);
 
 
 // Permision 

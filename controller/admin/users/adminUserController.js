@@ -645,11 +645,43 @@ const getReferralOverview = asyncHandler(async (req, res, next) => {
             });
         });
 
+        const all_referrals = await new Promise((resolve) => {
+            const sql = `
+                SELECT 
+                    ru.id AS referred_user_id,
+                    ru.first_name AS referred_first_name,
+                    ru.last_name AS referred_last_name,
+                    ru.email AS referred_email,
+                    ru.phone AS referred_phone,
+                    ru.created_at AS referred_date,
+                    ru.status AS referred_status,
+                    ru.user_type AS referred_user_type,
+                    u.id AS referrer_id,
+                    u.first_name AS referrer_first_name,
+                    u.last_name AS referrer_last_name,
+                    u.email AS referrer_email,
+                    u.phone AS referrer_phone,
+                    u.referral_code,
+                    COUNT(DISTINCT b.id) AS total_bookings,
+                    COALESCE(SUM(rt.commission_amount), 0) AS total_commission_earned
+                FROM user_master ru
+                JOIN user_master u ON ru.referred_by_id = u.id
+                LEFT JOIN bookings b ON b.user_id = ru.id
+                LEFT JOIN referral_transactions rt ON rt.referred_user_id = ru.id AND rt.referrer_id = u.id
+                GROUP BY ru.id, u.id
+                ORDER BY ru.id DESC
+            `;
+            connection.query(sql, (err, rows) => {
+                resolve(rows || []);
+            });
+        });
+
         return res.status(200).json({
             status: true,
             msg: 'Referral Overview loaded successfully.',
             referrers,
-            transactions
+            transactions,
+            all_referrals
         });
     } catch (error) {
         next(error);
@@ -776,57 +808,240 @@ const processWithdrawalRequest = asyncHandler(async (req, res, next) => {
 
         const wr = wrRows[0];
         const userId = wr.user_id;
-        const amount = parseFloat(wr.amount);
+        const amount = parseFloat(wr.amount) || 0;
+
+        if (wr.status === 'COMPLETED' || wr.status === 'APPROVED') {
+            return res.status(400).json({ status: false, msg: `Withdrawal request #${request_id} has already been approved and completed.` });
+        }
+        if (wr.status === 'REJECTED') {
+            return res.status(400).json({ status: false, msg: `Withdrawal request #${request_id} has already been rejected.` });
+        }
 
         if (action.toUpperCase() === 'APPROVE') {
-            // Deduct from wallet
-            await new Promise((resolve, reject) => {
-                connection.query('UPDATE user_master SET wallet_balance = GREATEST(0, wallet_balance - ?) WHERE id = ?', [amount, userId], (err, result) => {
-                    if (err) return reject(err);
-                    resolve(result);
-                });
-            });
-
-            // Insert wallet_transactions debit
-            const desc = `Withdrawal request #${request_id} approved${transaction_ref ? ` (Ref: ${transaction_ref})` : ''}`;
+            // Note: Wallet balance was already deducted at the time the user submitted the withdrawal request.
+            // Mark the corresponding pending wallet transaction as COMPLETED
+            const desc = `Withdrawal payout #${request_id} approved & released${transaction_ref ? ` (Ref: ${transaction_ref})` : ''}`;
             await new Promise((resolve, reject) => {
                 connection.query(`
-                    INSERT INTO wallet_transactions (user_id, amount, type, source, description, status, created_at)
-                    VALUES (?, ?, 'DEBIT', 'WITHDRAWAL', ?, 'COMPLETED', NOW())
-                `, [userId, amount, desc], (err, result) => {
+                    UPDATE wallet_transactions 
+                    SET status = 'COMPLETED', description = CONCAT(description, ' [APPROVED]')
+                    WHERE user_id = ? AND source = 'WITHDRAWAL' AND status = 'PENDING' AND (description LIKE ? OR amount = ?)
+                    ORDER BY id DESC LIMIT 1
+                `, [userId, `%#${request_id}%`, amount], (err, result) => {
                     if (err) return reject(err);
                     resolve(result);
                 });
             });
 
-            // Update withdrawal_requests status
+            // Update withdrawal_requests status to COMPLETED
             await new Promise((resolve, reject) => {
                 connection.query(`
                     UPDATE withdrawal_requests
                     SET status = 'COMPLETED', transaction_ref = ?, admin_remarks = ?, updated_at = NOW()
                     WHERE id = ?
-                `, [transaction_ref || null, admin_remarks || null, request_id], (err, result) => {
+                `, [transaction_ref || wr.transaction_ref || null, admin_remarks || 'Approved and processed by Admin', request_id], (err, result) => {
                     if (err) return reject(err);
                     resolve(result);
                 });
             });
 
-            return res.status(200).json({ status: true, msg: `Withdrawal request #${request_id} approved and completed.` });
+            return res.status(200).json({ status: true, msg: `Withdrawal request #${request_id} of ₹${amount.toLocaleString('en-IN')} approved and completed successfully.` });
         } else {
-            // REJECT
+            // REJECT: Since funds were debited when request was submitted, refund back to user's wallet
+            await new Promise((resolve, reject) => {
+                connection.query('UPDATE user_master SET wallet_balance = wallet_balance + ? WHERE id = ?', [amount, userId], (err, result) => {
+                    if (err) return reject(err);
+                    resolve(result);
+                });
+            });
+
+            // Mark original pending debit transaction as CANCELLED
+            await new Promise((resolve, reject) => {
+                connection.query(`
+                    UPDATE wallet_transactions 
+                    SET status = 'CANCELLED', description = CONCAT(description, ' [REJECTED]')
+                    WHERE user_id = ? AND source = 'WITHDRAWAL' AND status = 'PENDING' AND (description LIKE ? OR amount = ?)
+                    ORDER BY id DESC LIMIT 1
+                `, [userId, `%#${request_id}%`, amount], (err, result) => {
+                    if (err) return reject(err);
+                    resolve(result);
+                });
+            });
+
+            // Insert refund CREDIT transaction
+            const refundReason = admin_remarks || 'Rejected by Admin';
+            const refundDesc = `Refund of ₹${amount.toLocaleString('en-IN')} for rejected withdrawal request #${request_id} (Reason: ${refundReason})`;
+            await new Promise((resolve, reject) => {
+                connection.query(`
+                    INSERT INTO wallet_transactions (user_id, amount, type, source, description, status, created_at)
+                    VALUES (?, ?, 'CREDIT', 'REFUND', ?, 'COMPLETED', NOW())
+                `, [userId, amount, refundDesc], (err, result) => {
+                    if (err) return reject(err);
+                    resolve(result);
+                });
+            });
+
+            // Update withdrawal_requests status to REJECTED
             await new Promise((resolve, reject) => {
                 connection.query(`
                     UPDATE withdrawal_requests
                     SET status = 'REJECTED', admin_remarks = ?, updated_at = NOW()
                     WHERE id = ?
-                `, [admin_remarks || 'Rejected by admin', request_id], (err, result) => {
+                `, [refundReason, request_id], (err, result) => {
                     if (err) return reject(err);
                     resolve(result);
                 });
             });
 
-            return res.status(200).json({ status: true, msg: `Withdrawal request #${request_id} rejected.` });
+            return res.status(200).json({ status: true, msg: `Withdrawal request #${request_id} rejected. ₹${amount.toLocaleString('en-IN')} has been refunded back to user's wallet.` });
         }
+    } catch (error) {
+        next(error);
+    }
+});
+
+/**
+ * @desc Get all withdrawal requests, user bank accounts, and wallet statistics (Admin)
+ * @route GET /admin/user/getAllWithdrawalRequests
+ */
+const getAllWithdrawalRequests = asyncHandler(async (req, res, next) => {
+    try {
+        const { status, search } = req.query || {};
+
+        // 1. Fetch withdrawal requests with user info
+        let reqSql = `
+            SELECT 
+                wr.*,
+                u.first_name, u.last_name, u.email, u.phone, 
+                u.wallet_balance AS user_current_wallet_balance, 
+                u.user_type
+            FROM withdrawal_requests wr
+            LEFT JOIN user_master u ON u.id = wr.user_id
+        `;
+        const params = [];
+        const whereClauses = [];
+
+        if (status && status !== 'ALL') {
+            whereClauses.push('wr.status = ?');
+            params.push(status);
+        }
+        if (search && search.trim()) {
+            const term = `%${search.trim()}%`;
+            whereClauses.push('(u.first_name LIKE ? OR u.last_name LIKE ? OR u.email LIKE ? OR u.phone LIKE ? OR wr.account_number LIKE ? OR wr.transaction_ref LIKE ? OR wr.upi_id LIKE ?)');
+            params.push(term, term, term, term, term, term, term);
+        }
+
+        if (whereClauses.length > 0) {
+            reqSql += ` WHERE ${whereClauses.join(' AND ')}`;
+        }
+        reqSql += ` ORDER BY wr.id DESC`;
+
+        const requests = await new Promise((resolve) => {
+            connection.query(reqSql, params, (err, rows) => {
+                resolve(rows || []);
+            });
+        });
+
+        // 2. Fetch users with saved bank account or wallet balance
+        const usersWithBank = await new Promise((resolve) => {
+            const sql = `
+                SELECT 
+                    u.id, u.first_name, u.last_name, u.email, u.phone, u.user_type, u.wallet_balance,
+                    u.bank_name, u.account_number, u.ifsc_code, u.account_holder, u.upi_id,
+                    u.created_at, u.status,
+                    COUNT(DISTINCT wr.id) AS total_withdrawal_requests,
+                    COALESCE(SUM(CASE WHEN wr.status IN ('COMPLETED', 'APPROVED') THEN wr.amount ELSE 0 END), 0) AS total_withdrawn_amount
+                FROM user_master u
+                LEFT JOIN withdrawal_requests wr ON wr.user_id = u.id
+                WHERE (u.account_number IS NOT NULL AND TRIM(u.account_number) != '')
+                   OR (u.upi_id IS NOT NULL AND TRIM(u.upi_id) != '')
+                   OR (u.wallet_balance > 0)
+                GROUP BY u.id
+                ORDER BY u.wallet_balance DESC, total_withdrawn_amount DESC, u.id DESC
+            `;
+            connection.query(sql, (err, rows) => {
+                resolve(rows || []);
+            });
+        });
+
+        // 3. Overall Statistics
+        const statsRows = await new Promise((resolve) => {
+            const sql = `
+                SELECT 
+                    COUNT(CASE WHEN status = 'PENDING' THEN 1 END) AS pending_count,
+                    COALESCE(SUM(CASE WHEN status = 'PENDING' THEN amount ELSE 0 END), 0) AS pending_amount,
+                    COUNT(CASE WHEN status IN ('COMPLETED', 'APPROVED') THEN 1 END) AS completed_count,
+                    COALESCE(SUM(CASE WHEN status IN ('COMPLETED', 'APPROVED') THEN amount ELSE 0 END), 0) AS completed_amount,
+                    COUNT(CASE WHEN status = 'REJECTED' THEN 1 END) AS rejected_count,
+                    COALESCE(SUM(CASE WHEN status = 'REJECTED' THEN amount ELSE 0 END), 0) AS rejected_amount
+                FROM withdrawal_requests
+            `;
+            connection.query(sql, (err, rows) => {
+                resolve(rows || []);
+            });
+        });
+
+        const walletLiabilityRow = await new Promise((resolve) => {
+            connection.query('SELECT COALESCE(SUM(wallet_balance), 0) as total_wallet_liabilities, COUNT(*) as users_with_balance FROM user_master WHERE wallet_balance > 0', (err, rows) => {
+                resolve(rows && rows.length > 0 ? rows[0] : { total_wallet_liabilities: 0, users_with_balance: 0 });
+            });
+        });
+
+        const stats = {
+            pending_count: Number(statsRows[0]?.pending_count || 0),
+            pending_amount: Number(statsRows[0]?.pending_amount || 0),
+            completed_count: Number(statsRows[0]?.completed_count || 0),
+            completed_amount: Number(statsRows[0]?.completed_amount || 0),
+            rejected_count: Number(statsRows[0]?.rejected_count || 0),
+            rejected_amount: Number(statsRows[0]?.rejected_amount || 0),
+            total_wallet_liabilities: Number(walletLiabilityRow?.total_wallet_liabilities || 0),
+            users_with_balance: Number(walletLiabilityRow?.users_with_balance || 0),
+            users_with_bank_count: usersWithBank.length
+        };
+
+        return res.status(200).json({
+            status: true,
+            msg: 'Withdrawal requests and user bank details loaded successfully.',
+            stats,
+            requests,
+            usersWithBank
+        });
+    } catch (error) {
+        next(error);
+    }
+});
+
+/**
+ * @desc Update user bank details by Admin
+ * @route POST /admin/user/updateUserBankDetails
+ */
+const updateUserBankDetails = asyncHandler(async (req, res, next) => {
+    try {
+        const { user_id, bank_name, account_number, ifsc_code, account_holder, upi_id } = req.body;
+        if (!user_id) {
+            return res.status(400).json({ status: false, msg: 'User ID is required.' });
+        }
+
+        const updatePayload = {
+            bank_name: bank_name || null,
+            account_number: account_number || null,
+            ifsc_code: ifsc_code ? ifsc_code.toUpperCase().trim() : null,
+            account_holder: account_holder || null,
+            upi_id: upi_id || null
+        };
+
+        await new Promise((resolve, reject) => {
+            connection.query('UPDATE user_master SET ? WHERE id = ?', [updatePayload, user_id], (err, result) => {
+                if (err) return reject(err);
+                resolve(result);
+            });
+        });
+
+        return res.status(200).json({
+            status: true,
+            msg: 'User bank and UPI details updated successfully!',
+            bank_details: updatePayload
+        });
     } catch (error) {
         next(error);
     }
@@ -846,5 +1061,7 @@ module.exports = {
     getParticularAdminUser,
     updateAdminUser,
     releaseWalletPayout,
-    processWithdrawalRequest
+    processWithdrawalRequest,
+    getAllWithdrawalRequests,
+    updateUserBankDetails
 };

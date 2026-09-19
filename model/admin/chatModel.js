@@ -259,20 +259,20 @@ function getUserConversations(currentUserId) {
 
             -- 2. All Active Admin Users (Super Admin + Regular Staff)
             SELECT 
-                COALESCE(c.id, 0) as id,
+                COALESCE(direct_conv.id, 0) as id,
                 'direct' as type,
                 NULL as title,
-                c.last_message,
-                c.last_message_at,
-                c.last_message_sender_id,
-                c.created_at,
-                p.last_read_at,
+                direct_conv.last_message,
+                direct_conv.last_message_at,
+                direct_conv.last_message_sender_id,
+                direct_conv.created_at,
+                direct_conv.last_read_at,
                 (
                     SELECT COUNT(*) 
                     FROM crm_chat_messages m 
-                    WHERE m.conversation_id = c.id 
+                    WHERE m.conversation_id = direct_conv.id 
                       AND m.sender_id = u.id 
-                      AND m.created_at > COALESCE(p.last_read_at, '2000-01-01')
+                      AND m.created_at > COALESCE(direct_conv.last_read_at, '2000-01-01')
                 ) as unread_count,
                 u.id as other_user_id,
                 u.first_name as other_user_first_name,
@@ -280,20 +280,36 @@ function getUserConversations(currentUserId) {
                 u.email as other_user_email,
                 u.phone as other_user_phone,
                 u.admin as other_user_role,
-                sender_u.first_name as last_sender_first_name,
+                direct_conv.last_sender_first_name,
                 0 as is_team_hub
             FROM user_master u
-            LEFT JOIN crm_chat_participants p2 ON p2.user_id = u.id
-            LEFT JOIN crm_chat_conversations c ON c.id = p2.conversation_id AND c.type = 'direct' AND EXISTS (
-                SELECT 1 FROM crm_chat_participants p1 WHERE p1.conversation_id = c.id AND p1.user_id = ?
-            )
-            LEFT JOIN crm_chat_participants p ON p.conversation_id = c.id AND p.user_id = ?
-            LEFT JOIN user_master sender_u ON sender_u.id = c.last_message_sender_id
+            LEFT JOIN (
+                SELECT 
+                    c.id,
+                    c.last_message,
+                    c.last_message_at,
+                    c.last_message_sender_id,
+                    c.created_at,
+                    latest_c.other_user_id,
+                    p_me.last_read_at,
+                    sender_u.first_name as last_sender_first_name
+                FROM (
+                    SELECT MAX(c_sub.id) as id, p_other_sub.user_id as other_user_id
+                    FROM crm_chat_conversations c_sub
+                    JOIN crm_chat_participants p_me_sub ON p_me_sub.conversation_id = c_sub.id AND p_me_sub.user_id = ?
+                    JOIN crm_chat_participants p_other_sub ON p_other_sub.conversation_id = c_sub.id AND p_other_sub.user_id != ?
+                    WHERE c_sub.type = 'direct'
+                    GROUP BY p_other_sub.user_id
+                ) latest_c
+                JOIN crm_chat_conversations c ON c.id = latest_c.id
+                LEFT JOIN crm_chat_participants p_me ON p_me.conversation_id = c.id AND p_me.user_id = ?
+                LEFT JOIN user_master sender_u ON sender_u.id = c.last_message_sender_id
+            ) direct_conv ON direct_conv.other_user_id = u.id
             WHERE u.status = 1 AND (u.admin = 1 OR u.admin = 2) AND u.id != ?
             ORDER BY is_team_hub DESC, COALESCE(last_message_at, '2000-01-01') DESC, other_user_role ASC, other_user_first_name ASC
         `;
 
-        connection.query(sql, [userId, userId, userId, userId, userId], (err, rows) => {
+        connection.query(sql, [userId, userId, userId, userId, userId, userId], (err, rows) => {
             if (err) return reject(err);
             resolve(JSON.parse(JSON.stringify(rows || [])));
         });

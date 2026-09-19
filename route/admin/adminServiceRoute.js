@@ -4,7 +4,7 @@ const router = express.Router();
 const { adminAuthMiddleWare } = require('../../middleware/middleware');
 const { getAllCategory, createCategory, getParticularCategory, setCategory, deleteCategory } = require('../../controller/admin/service/adminCategoryController');
 const { getAllPost, createPost, updatePost, deletePost, getParticularPost, getPostTags } = require('../../controller/admin/service/adminPostController');
-const { getAllContactList, getAllCorporateLeadEnquiries, getParticularCorporateLeadEnquiry, updateCorporateLeadEnquiry, getAdminDashboard, updateHolidayEnquiry, getParticularHolidayEnquiry, getAllHolidayEnquiries, getAllContactQueriesAdmin, getParticularContactQueryAdmin, updateContactQueryAdmin, deleteContactQueryAdmin, getAllBookings, getCombinedBookings, getParticularBooking, updateBooking, deleteBooking } = require('../../controller/admin/service/adminServiceController');
+const { getAllContactList, getAllCorporateLeadEnquiries, getParticularCorporateLeadEnquiry, updateCorporateLeadEnquiry, getAdminDashboard, updateHolidayEnquiry, getParticularHolidayEnquiry, getAllHolidayEnquiries, createHolidayEnquiryWhatsAppLead, getAllContactQueriesAdmin, getParticularContactQueryAdmin, updateContactQueryAdmin, deleteContactQueryAdmin, getAllBookings, getCombinedBookings, getParticularBooking, updateBooking, deleteBooking } = require('../../controller/admin/service/adminServiceController');
 const { getAllZone, getParticularZone, createZone, setZone, deleteZone } = require('../../controller/admin/service/adminZoneController');
 const { createUploader } = require('../../helper/uploadHelper');
 const { getAllCity, cityStatus, getParticularCity, getSearchCity, createCity, updateCity, getAllCountries } = require('../../controller/admin/service/adminCityController');
@@ -58,6 +58,7 @@ router.route('/updateCorporateLeadEnquiry').put(adminAuthMiddleWare, updateCorpo
 router.route('/getAllHolidayEnquiries').get(adminAuthMiddleWare, getAllHolidayEnquiries);
 router.route('/getParticularHolidayEnquiry').get(adminAuthMiddleWare, getParticularHolidayEnquiry).post(adminAuthMiddleWare, getParticularHolidayEnquiry);
 router.route('/updateHolidayEnquiry').put(adminAuthMiddleWare, updateHolidayEnquiry).post(adminAuthMiddleWare, updateHolidayEnquiry);
+router.route('/createHolidayEnquiryWhatsAppLead').post(adminAuthMiddleWare, createHolidayEnquiryWhatsAppLead);
 
 // Contact Queries (Admin Routes)
 router.route('/getAllContactQueries').get(adminAuthMiddleWare, getAllContactQueriesAdmin);

@@ -145,6 +145,78 @@ const updateHolidayEnquiry = asyncHandler(async (req, res) => {
     }
 });
 
+// 5th API: Create a Custom WhatsApp Lead from Holiday Enquiry
+const createHolidayEnquiryWhatsAppLead = asyncHandler(async (req, res) => {
+    try {
+        const enquiry_id = req.body?.enquiry_id || req.body?.id;
+        if (!enquiry_id) {
+            return res.status(400).json({ status: false, msg: 'Please provide a valid enquiry_id.' });
+        }
+
+        const enquiries = await getParticularHolidayEnquiryModel(enquiry_id);
+        const enquiry = enquiries && enquiries.length > 0 ? enquiries[0] : null;
+        if (!enquiry) {
+            return res.status(404).json({ status: false, msg: 'Custom package enquiry not found.' });
+        }
+
+        const phone = enquiry.phone;
+        if (!phone || !String(phone).trim()) {
+            return res.status(400).json({ status: false, msg: 'Phone number is missing for this enquiry.' });
+        }
+
+        const name = (enquiry.full_name || enquiry.name || '').trim() || 'Custom Package Lead';
+        const email = enquiry.email || '';
+        const destination = enquiry.destination || 'Custom Tour';
+        const travelDate = enquiry.departure_date || enquiry.travel_date || null;
+        const adults = enquiry.adults_count || enquiry.adults || 2;
+        const children = enquiry.children_count || enquiry.children || 0;
+        const infants = enquiry.infants_count || 0;
+        const bookingDays = enquiry.duration_days || 1;
+        const budget = enquiry.budget || enquiry.budget_band || '';
+        const notes = enquiry.special_notes || enquiry.message || '';
+
+        const packageName = destination ? `Custom Package: ${destination}` : 'Custom Package';
+        const extraNote = `[Custom Package Enquiry #${enquiry.id}] Destination: ${destination} | Guests: ${adults} Adults, ${children} Children | Travel Date: ${travelDate || 'N/A'} | Budget: ${budget || 'N/A'}${notes ? ` | Notes: ${notes}` : ''}`;
+
+        const { createManualLeadModel } = require('../../../model/admin/whatsappModel');
+        const leadResult = await createManualLeadModel({
+            name,
+            phone,
+            email,
+            assigned_to: 'auto',
+            lead_type: 'warm',
+            travel_destination: destination,
+            travel_date: travelDate,
+            booking_days: bookingDays,
+            adults,
+            children,
+            infants,
+            number_of_persons: (parseInt(adults, 10) || 0) + (parseInt(children, 10) || 0) || 2,
+            total_rooms: 1,
+            package_name: packageName,
+            package_rate: budget,
+            extra_note: extraNote,
+            requestingUser: req.user
+        });
+
+        const contactId = leadResult.contact_id;
+
+        // Link holiday_enquiries record to whatsapp_lead_id
+        await updateHolidayEnquiryModel({ whatsapp_lead_id: contactId }, enquiry.id);
+
+        return res.status(200).json({
+            status: true,
+            msg: leadResult.is_new ? '🎉 Custom WhatsApp Lead created successfully!' : 'Lead updated successfully in WhatsApp CRM.',
+            contact_id: contactId,
+            phone: leadResult.cleanPhone || phone,
+            data: leadResult
+        });
+    } catch (error) {
+        console.error('[createHolidayEnquiryWhatsAppLead Error]:', error);
+        return res.status(500).json({ status: false, msg: error.message || 'Something went wrong while creating WhatsApp lead.' });
+    }
+});
+
 // Dashboard API: Overview metrics & recent activities
 const getAdminDashboard = asyncHandler(async (req, res) => {
     try {
@@ -408,6 +480,7 @@ module.exports = {
     getAllHolidayEnquiries,
     getParticularHolidayEnquiry,
     updateHolidayEnquiry,
+    createHolidayEnquiryWhatsAppLead,
     getAdminDashboard,
     getAllContactQueriesAdmin,
     getParticularContactQueryAdmin,

@@ -119,10 +119,18 @@ initCrmFollowupTables();
  */
 function formatDateForDb(dateInput) {
     if (!dateInput) return null;
+    if (typeof dateInput === 'string') {
+        const trimmed = dateInput.trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+        if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) return trimmed.substring(0, 10);
+    }
     try {
         const d = new Date(dateInput);
         if (isNaN(d.getTime())) return null;
-        return d.toISOString().split('T')[0];
+        const year = d.getFullYear();
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
     } catch (e) {
         return null;
     }
@@ -151,6 +159,7 @@ function saveLeadFollowupModel({
     package_rate = '',
     extra_note = '',
     next_followup_date = null,
+    is_converted = null,
     admin_user_id
 }) {
     return new Promise(async (resolve, reject) => {
@@ -208,6 +217,20 @@ function saveLeadFollowupModel({
             const finalPhone = (phone && phone.trim()) || currentContact.wa_id;
             const finalName = (lead_name && lead_name.trim()) || currentContact.name || `Lead ${currentContact.wa_id}`;
 
+            // Auto-assign unassigned contact to the user creating/saving this follow-up
+            if (!currentContact.assigned_to && admin_user_id) {
+                connection.query(
+                    `UPDATE whatsapp_contacts SET assigned_to = ?, assigned_at = NOW() WHERE id = ? AND assigned_to IS NULL`,
+                    [admin_user_id, contact_id],
+                    (aErr) => {
+                        if (aErr) console.error("Error auto-assigning contact on followup save:", aErr);
+                    }
+                );
+            }
+
+            // Target is_converted status: default to 0 (active lead follow-up) unless explicitly specified
+            const targetIsConverted = (is_converted === 1 || is_converted === true || is_converted === '1') ? 1 : 0;
+
             // 2. Check if follow-up record already exists
             const existingFollowupRows = await new Promise((res, rej) => {
                 connection.query(`SELECT id FROM crm_lead_followups WHERE contact_id = ? LIMIT 1`, [contact_id], (err, rows) => {
@@ -241,6 +264,7 @@ function saveLeadFollowupModel({
                         package_rate = ?,
                         extra_note = ?,
                         next_followup_date = ?,
+                        is_converted = ?,
                         last_followup_at = NOW(),
                         last_followup_by = ?
                     WHERE id = ?
@@ -264,6 +288,7 @@ function saveLeadFollowupModel({
                         package_rate ? package_rate.trim() : '',
                         extra_note ? extra_note.trim() : '',
                         formattedNextFollowupDate,
+                        targetIsConverted,
                         admin_user_id,
                         followupId
                     ], (err, result) => {
@@ -293,10 +318,11 @@ function saveLeadFollowupModel({
                         package_rate,
                         extra_note,
                         next_followup_date,
+                        is_converted,
                         last_followup_at,
                         last_followup_by,
                         created_by
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?)
                 `;
                 const insertResult = await new Promise((res, rej) => {
                     connection.query(insertSql, [
@@ -318,6 +344,7 @@ function saveLeadFollowupModel({
                         package_rate ? package_rate.trim() : '',
                         extra_note ? extra_note.trim() : '',
                         formattedNextFollowupDate,
+                        targetIsConverted,
                         admin_user_id,
                         admin_user_id
                     ], (err, result) => {
@@ -1056,7 +1083,7 @@ function getFollowupLogsHistoryModel(contactId, requestingUser = null) {
         }
 
         const contact = contactRows[0];
-        if (!isSuperAdmin && contact.assigned_to !== currentUserId) {
+        if (!isSuperAdmin && contact.assigned_to && contact.assigned_to !== currentUserId) {
             return resolve({ unauthorized: true });
         }
 
@@ -1152,7 +1179,7 @@ function getSingleLeadFollowupModel(contactId, requestingUser = null) {
         }
 
         const contact = contactRows[0];
-        if (!isSuperAdmin && contact.assigned_to !== currentUserId) {
+        if (!isSuperAdmin && contact.assigned_to && contact.assigned_to !== currentUserId) {
             return resolve({ unauthorized: true });
         }
 

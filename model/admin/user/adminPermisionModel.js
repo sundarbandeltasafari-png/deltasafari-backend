@@ -5,6 +5,7 @@ const { buildCondition } = require('../../../helper/modelHelper');
 
 const SYSTEM_SIDEBAR_ROUTES = [
     { id: 1, name: 'Dashboards', route: '/dashboard', status: 1 },
+    { id: 2, name: 'Destination', route: '/zone', status: 1 },
     { id: 3, name: 'Cities', route: '/cities', status: 1 },
     { id: 4, name: 'Package', route: '/package', status: 1 },
     { id: 5, name: 'Hotels', route: '/hotels', status: 1 },
@@ -21,7 +22,12 @@ const SYSTEM_SIDEBAR_ROUTES = [
     { id: 18, name: 'Users', route: '/users', status: 1 },
     { id: 19, name: 'Permision Group', route: '/permision', status: 1 },
     { id: 20, name: 'Admin Users', route: '/adminusers', status: 1 },
-    { id: 21, name: 'Referral Program', route: '/referrals', status: 1 }
+    { id: 21, name: 'Referral Program', route: '/referrals', status: 1 },
+    { id: 38, name: 'Sundarban Delta Safari', route: '/sundarban', status: 1 },
+    { id: 39, name: 'Sundarban Dashboard', route: '/sundarban/dashboard', status: 1 },
+    { id: 40, name: 'Sundarban Website Settings', route: '/sundarban/settings', status: 1 },
+    { id: 41, name: 'Sundarban Customized Leads', route: '/sundarban/leads', status: 1 },
+    { id: 42, name: 'Sundarban Packages', route: '/sundarban/packages', status: 1 }
 ];
 
 const isExcludedRoute = (name = '', route = '') => {
@@ -33,13 +39,10 @@ const isExcludedRoute = (name = '', route = '') => {
         n.includes('news') || 
         n.includes('blog') || 
         n.includes('reporter') || 
-        n.includes('zone') || 
-        n.includes('destination') ||
         r.includes('crm') || 
         r.includes('whatsapp') || 
         r.includes('news') || 
-        r.includes('reporter') || 
-        r.includes('zone')
+        r.includes('reporter')
     );
 };
 

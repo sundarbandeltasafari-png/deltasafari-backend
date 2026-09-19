@@ -161,16 +161,21 @@ function getRecentSearchHistoryModel(id, like) {
 
 function getSiteSettingsConditionModel(condition) {
     const customcondition = buildCondition(condition);
-    // console.log(customcondition)
     return new Promise((resolve, reject) => {
         connection.query(`SELECT * FROM site_settings ${customcondition} ORDER BY id DESC`, (err, rows) => {
             if (err) {
                 reject(new Error("Something went worng in database!" + err?.message));
             }
-            if (rows) {
-                resolve(JSON.parse(JSON.stringify(rows)) ? JSON.parse(JSON.stringify(rows))[0] : null);
+            if (rows && rows.length > 0) {
+                const setting = JSON.parse(JSON.stringify(rows[0]));
+                // CRITICAL SECURITY: Never expose secrets in public endpoints
+                delete setting.google_client_secret;
+                delete setting.google_auth_token;
+                delete setting.whatsapp_access_token;
+                delete setting.whatsapp_verify_token;
+                resolve(setting);
             } else {
-                resolve([]);
+                resolve(null);
             }
         });
     })

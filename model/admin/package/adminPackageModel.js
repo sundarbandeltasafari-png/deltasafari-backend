@@ -37,9 +37,10 @@ function setPackageModel(details, condition) {
 
 function getAllPackageModel() {
     return new Promise((resolve, reject) => {
-        connection.query(`SELECT packages_master.*, TRIM(packages_master.title) as title, TRIM(packages_master.title) as name, package_assets.path, package_assets.type as asset_type, package_types.name as package_type_name, to_destination_zone.name as to_destination_name, from_destination_zone.name as from_destination_name FROM packages_master 
+        connection.query(`SELECT packages_master.*, TRIM(packages_master.title) as title, TRIM(packages_master.title) as name, package_assets.path, package_assets.type as asset_type, package_types.name as package_type_name, to_destination_zone.name as to_destination_name, from_destination_zone.name as from_destination_name, cities.name as city_name FROM packages_master 
             LEFT JOIN package_assets ON packages_master.id = package_assets.package_id 
             LEFT JOIN package_types ON packages_master.package_type  = package_types.id 
+            LEFT JOIN cities ON packages_master.city = cities.id
             LEFT JOIN zone AS to_destination_zone  ON packages_master.to_destination = to_destination_zone.id 
             LEFT JOIN zone AS from_destination_zone  ON packages_master.from_destination = from_destination_zone.id 
             GROUP BY package_assets.package_id ORDER BY packages_master.id DESC`, (err, rows) => {
@@ -59,9 +60,10 @@ function getAllPackageModel() {
 function getParticularPackageModel(condition) {
     const customCondition = buildCondition(condition);
     return new Promise((resolve, reject) => {
-        connection.query(`SELECT packages_master.*, TRIM(packages_master.title) as title, TRIM(packages_master.title) as name, package_assets.path, package_assets.type as asset_type, package_types.name as package_type_name, to_destination_zone.name as to_destination_name, from_destination_zone.name as from_destination_name FROM packages_master 
+        connection.query(`SELECT packages_master.*, TRIM(packages_master.title) as title, TRIM(packages_master.title) as name, package_assets.path, package_assets.type as asset_type, package_types.name as package_type_name, to_destination_zone.name as to_destination_name, from_destination_zone.name as from_destination_name, cities.name as city_name FROM packages_master 
             LEFT JOIN package_assets ON packages_master.id = package_assets.package_id 
             LEFT JOIN package_types ON packages_master.package_type  = package_types.id 
+            LEFT JOIN cities ON packages_master.city = cities.id
             LEFT JOIN zone AS to_destination_zone  ON packages_master.to_destination = to_destination_zone.id 
             LEFT JOIN zone AS from_destination_zone  ON packages_master.from_destination = from_destination_zone.id 
             ${customCondition}
@@ -340,6 +342,37 @@ function checkDuplicateSlugModel(slug, excludeId = null, title = null) {
     });
 }
 
+function getDefaultPoliciesModel() {
+    return new Promise((resolve, reject) => {
+        connection.query('SELECT default_package_policies FROM site_settings WHERE id = 1 LIMIT 1', (err, rows) => {
+            if (err) {
+                return reject(new Error("Database error while fetching default policies: " + err?.message));
+            }
+            if (rows && rows.length > 0 && rows[0].default_package_policies) {
+                try {
+                    const parsed = JSON.parse(rows[0].default_package_policies);
+                    return resolve(parsed);
+                } catch (e) {
+                    return resolve(null);
+                }
+            }
+            resolve(null);
+        });
+    });
+}
+
+function setDefaultPoliciesModel(policies) {
+    return new Promise((resolve, reject) => {
+        const jsonStr = typeof policies === 'string' ? policies : JSON.stringify(policies);
+        connection.query('UPDATE site_settings SET default_package_policies = ? WHERE id = 1', [jsonStr], (err, result) => {
+            if (err) {
+                return reject(new Error("Database error while saving default policies: " + err?.message));
+            }
+            resolve(result);
+        });
+    });
+}
+
 module.exports = {
     getParticulrPackageModel,
     createPackageModel,
@@ -359,5 +392,7 @@ module.exports = {
     deletePackageModel,
     getAllBookingsModel,
     getRawPackageByIdModel,
-    checkDuplicateSlugModel
+    checkDuplicateSlugModel,
+    getDefaultPoliciesModel,
+    setDefaultPoliciesModel
 }

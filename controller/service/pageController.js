@@ -107,7 +107,20 @@ const getPageSeo = asyncHandler(async (req, res, next) => {
         if (!slug) {
             return res.status(400).json({ status: false, msg: 'No Page slug/name found.' });
         }
-        const seo = await getPageSeoConditionModel({ 'page_master.slug': slug });
+        let seo = await getPageSeoConditionModel({ 'page_master.slug': slug });
+        if (!seo) {
+            const aliases = {
+                'contact': 'contacts',
+                'contacts': 'contact',
+                'cab': 'cabs',
+                'cabs': 'cab',
+                'about': 'about-us',
+                'about-us': 'about'
+            };
+            if (aliases[slug]) {
+                seo = await getPageSeoConditionModel({ 'page_master.slug': aliases[slug] });
+            }
+        }
         return res.status(200).json({ status: true, msg: 'Page SEO found!', seo: seo });
     } catch (error) {
         next(error);

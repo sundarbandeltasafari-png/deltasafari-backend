@@ -235,7 +235,8 @@ const createPackageRazorpayOrder = asyncHandler(async (req, res) => {
             payment_method: 'RAZORPAY',
             payment_status: 'PENDING',
             razorpay_order_id: razorpayOrder.id,
-            booking_status: 1
+            booking_status: 1,
+            platform: req.body?.platform || 'deltasafari'
         };
 
         const result = await createBookingsModel(bookingPayload);
@@ -520,7 +521,8 @@ const createBookings = asyncHandler(async (req, res) => {
             booking_type: req.body?.booking_type || 'ENQUIRY_FORM',
             payment_method: req.body?.payment_method || 'INQUIRY',
             payment_status: 'PENDING',
-            booking_status: 1
+            booking_status: 1,
+            platform: req.body?.platform || 'deltasafari'
         };
 
         const bookingResult = await createBookingsModel(bookingPayload);

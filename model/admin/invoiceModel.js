@@ -1,6 +1,6 @@
 const connection = require('../../Connection');
 const Razorpay = require('razorpay');
-const { sendWhatsAppCloudMessage, normalizePhoneNumber } = require('../../helper/whatsappHelper');
+const { sendWhatsAppCloudMessage, sendWhatsAppTemplateMessage, normalizePhoneNumber } = require('../../helper/whatsappHelper');
 const { saveWhatsAppOutgoingMessage, upsertWhatsAppContact } = require('./whatsappModel');
 
 /**
@@ -18,7 +18,7 @@ function initInvoiceTables() {
             trade_licence VARCHAR(255) DEFAULT '767',
             mobile_numbers VARCHAR(255) DEFAULT '+91 7029533240 & +91 6297603562',
             email VARCHAR(255) DEFAULT 'sundarban.deltasafari@gmail.com',
-            website VARCHAR(255) DEFAULT 'sundarbandeltasafari.com',
+            website VARCHAR(255) DEFAULT 'deltasafari.in',
             bank_name VARCHAR(255) DEFAULT 'STATE BANK OF INDIA',
             account_holder VARCHAR(255) DEFAULT 'SANDIP HALDER',
             account_number VARCHAR(255) DEFAULT '34193984830',
@@ -139,7 +139,7 @@ function initInvoiceTables() {
                         '767',
                         '+91 7029533240 & +91 6297603562',
                         'sundarban.deltasafari@gmail.com',
-                        'sundarbandeltasafari.com',
+                        'deltasafari.in',
                         'STATE BANK OF INDIA',
                         'SANDIP HALDER',
                         '34193984830',
@@ -334,7 +334,7 @@ async function createRazorpayPaymentLink({
                 package_name: String(packageName || ''),
                 travel_date: String(travelDate || '')
             },
-            callback_url: 'https://sundarbandeltasafari.com/booking-success',
+            callback_url: 'https://deltasafari.in/booking-success',
             callback_method: 'get'
         };
 
@@ -351,7 +351,7 @@ async function createRazorpayPaymentLink({
         };
     } catch (err) {
         console.error('[Invoice Razorpay Payment Link Error]:', err.message || err);
-        const fallbackUrl = `https://sundarbandeltasafari.com/pay?invoice=${encodeURIComponent(invoiceNo || '')}&amount=${payableAmount}`;
+        const fallbackUrl = `https://deltasafari.in/pay?invoice=${encodeURIComponent(invoiceNo || '')}&amount=${payableAmount}`;
         return {
             success: false,
             payment_link_id: null,
@@ -369,32 +369,156 @@ function renderWhatsAppTemplate(templateText, data = {}) {
     if (!templateText) return '';
     let rendered = templateText;
 
+    const custName = data.name || data.customer_name || data.lead_name || 'Valued Guest';
+    const invNo = data.no || data.invoice_no || '';
+    const bookDate = data.booking_date || data.invoice_date || new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    const pkgName = data.package_name || 'Sundarban Safari Tour';
+    const trvDate = data.travel_date || data.departure_date_text || 'As scheduled';
+    const members = data.member || data.members || (data.number_of_pax ? `${data.number_of_pax} Person(s)` : (data.pax || '1 Person'));
+    const rooms = data.rooms || data.room_required || '1 Room';
+    const foodType = data.type || data.food_preference || data.food_type || data.food || 'Standard Veg & Non-Veg Menu';
+    const pickupDrop = data.pickup || data.pickup_drop || 'Canning';
+    const totalAmt = Number(data.total_amount || data.subtotal || data.converted_amount || 0).toLocaleString('en-IN');
+    const discAmt = Number(data.discount || data.discount_amount || data.extra_discount || 0).toLocaleString('en-IN');
+    const advAmt = Number(data.advance || data.advance_received || data.advance_amount || 0).toLocaleString('en-IN');
+    const dueAmt = Number(data.due || data.total_due_amount || data.due_amount || 0).toLocaleString('en-IN');
+
     const replacements = {
-        '{{customer_name}}': data.customer_name || 'Customer',
-        '{{customer_phone}}': data.customer_phone || '',
-        '{{invoice_no}}': data.invoice_no || '',
-        '{{invoice_date}}': data.invoice_date || '',
-        '{{package_name}}': data.package_name || 'Sundarban Safari Tour',
-        '{{pax}}': data.number_of_pax ? `${data.number_of_pax} Person(s)` : '1 Person',
-        '{{rooms}}': data.room_required || '1 Room',
-        '{{departure_date}}': data.departure_date_text || data.travel_date || 'As scheduled',
-        '{{booking_date}}': data.departure_date_text || data.travel_date || data.invoice_date || 'As scheduled',
-        '{{pickup_drop}}': data.pickup_drop || 'Canning',
-        '{{total_amount}}': Number(data.subtotal || data.total_amount || 0).toLocaleString('en-IN'),
-        '{{discount_amount}}': Number(data.discount_amount || 0).toLocaleString('en-IN'),
-        '{{discount}}': Number(data.discount_amount || 0).toLocaleString('en-IN'),
-        '{{advance_amount}}': Number(data.advance_received || 0).toLocaleString('en-IN'),
-        '{{due_amount}}': Number(data.total_due_amount || 0).toLocaleString('en-IN'),
+        // Customer Name
+        '[Name]': custName,
+        '[name]': custName,
+        '{{customer_name}}': custName,
+        '{{name}}': custName,
+
+        // Invoice / Booking No
+        '[No]': invNo,
+        '[no]': invNo,
+        '{{invoice_no}}': invNo,
+        '{{no}}': invNo,
+
+        // Invoice / Booking Date
+        '[Booking Date]': bookDate,
+        '[booking date]': bookDate,
+        '{{booking_date}}': bookDate,
+        '{{invoice_date}}': bookDate,
+
+        // Package Name
+        '[Package Name]': pkgName,
+        '[package name]': pkgName,
+        '{{package_name}}': pkgName,
+
+        // Travel / Departure Date
+        '[Travel Date]': trvDate,
+        '[travel date]': trvDate,
+        '{{travel_date}}': trvDate,
+        '{{departure_date}}': trvDate,
+
+        // Members / Travelers / Pax
+        '[Member]': members,
+        '[member]': members,
+        '[Travelers]': members,
+        '[travelers]': members,
+        '{{member}}': members,
+        '{{members}}': members,
+        '{{pax}}': members,
+
+        // Rooms
+        '[Rooms]': rooms,
+        '[rooms]': rooms,
+        '{{rooms}}': rooms,
+
+        // Food
+        '[Type]': foodType,
+        '[type]': foodType,
+        '[Food]': foodType,
+        '[food]': foodType,
+        '{{type}}': foodType,
+        '{{Type}}': foodType,
+        '{{food}}': foodType,
+        '{{food_type}}': foodType,
+        '{{food_plan}}': foodType,
+        '{{Food Plan}}': foodType,
+        '[Food Plan]': foodType,
+
+        // Pickup & Drop
+        '[Pickup]': pickupDrop,
+        '[pickup]': pickupDrop,
+        '[Pickup & Drop]': pickupDrop,
+        '{{pickup}}': pickupDrop,
+        '{{Pickup}}': pickupDrop,
+        '{{pickup_drop}}': pickupDrop,
+
+        // Amounts
+        '[Total Amount]': totalAmt,
+        '[total amount]': totalAmt,
+        '{{total_amount}}': totalAmt,
+
+        '[Discount]': discAmt,
+        '[discount]': discAmt,
+        '{{discount}}': discAmt,
+        '{{discount_amount}}': discAmt,
+
+        '[Advance]': advAmt,
+        '[advance]': advAmt,
+        '{{advance}}': advAmt,
+        '{{advance_amount}}': advAmt,
+
+        '[Due]': dueAmt,
+        '[due]': dueAmt,
+        '{{due}}': dueAmt,
+        '{{due_amount}}': dueAmt,
+
         '{{advance_note}}': data.advance_note || '',
-        '{{payment_link}}': data.payment_url || data.razorpay_payment_url || 'https://sundarbandeltasafari.com',
+        '{{payment_link}}': data.payment_url || data.razorpay_payment_url || 'https://deltasafari.in',
         '{{company_name}}': data.company_name || 'DELTA SAFARI',
         '{{tagline}}': data.tagline || 'WHERE EXPECTATIONS MEET REALITY',
-        '{{website}}': data.website || 'sundarbandeltasafari.com',
+        '{{website}}': data.website || 'deltasafari.in',
         '{{contact_number}}': data.mobile_numbers || '+91 7029533240'
     };
 
     for (const [key, value] of Object.entries(replacements)) {
         rendered = rendered.split(key).join(value);
+    }
+
+    // Support positional variables for Meta WhatsApp templates (e.g. {{1}}, {{2}}, etc.)
+    const payUrl = data.payment_url || data.razorpay_payment_url || 'https://deltasafari.in';
+    const effectiveAmt = dueAmt && dueAmt !== '0' ? dueAmt : totalAmt;
+
+    if (rendered.includes('{{1}}')) {
+        if (rendered.includes('{{7}}')) {
+            // 7-parameter Meta template (e.g. confirm_booking)
+            rendered = rendered
+                .split('{{1}}').join(custName)
+                .split('{{2}}').join(invNo)
+                .split('{{3}}').join(pkgName)
+                .split('{{4}}').join(trvDate)
+                .split('{{5}}').join(members)
+                .split('{{6}}').join(advAmt)
+                .split('{{7}}').join(dueAmt);
+        } else if (rendered.includes('{{6}}')) {
+            // 6-parameter Meta template (e.g. safari_invoice_payment)
+            rendered = rendered
+                .split('{{1}}').join(custName)
+                .split('{{2}}').join(invNo)
+                .split('{{3}}').join(pkgName)
+                .split('{{4}}').join(trvDate)
+                .split('{{5}}').join(effectiveAmt)
+                .split('{{6}}').join(payUrl);
+        } else if (rendered.includes('{{4}}')) {
+            // 4-parameter Meta template (e.g. safari_payment_link)
+            rendered = rendered
+                .split('{{1}}').join(custName)
+                .split('{{2}}').join(invNo)
+                .split('{{3}}').join(effectiveAmt)
+                .split('{{4}}').join(payUrl);
+        } else {
+            // Generic fallback
+            rendered = rendered
+                .split('{{1}}').join(custName)
+                .split('{{2}}').join(invNo)
+                .split('{{3}}').join(effectiveAmt)
+                .split('{{4}}').join(payUrl);
+        }
     }
 
     return rendered;
@@ -431,7 +555,7 @@ function updateInvoiceConfigModel(configData) {
             trade_licence = '767',
             mobile_numbers = '+91 7029533240 & +91 6297603562',
             email = 'sundarban.deltasafari@gmail.com',
-            website = 'sundarbandeltasafari.com',
+            website = 'deltasafari.in',
             bank_name = 'STATE BANK OF INDIA',
             account_holder = 'SANDIP HALDER',
             account_number = '34193984830',
@@ -584,20 +708,22 @@ function getWhatsAppTemplateByIdModel(id) {
     });
 }
 
-function createWhatsAppTemplateModel({ name, title, category = 'invoice', template_text, is_default = 0 }) {
+function createWhatsAppTemplateModel({ name, title, category = 'invoice', template_text, is_default = 0, meta_status = 'LOCAL' }) {
     return new Promise((resolve, reject) => {
         if (!name || !template_text) {
             return reject(new Error('Template Name and Template Message Text are required.'));
         }
 
+        const validMetaStatus = (meta_status || 'LOCAL').trim().toUpperCase();
+
         const insert = () => {
             const sql = `
-                INSERT INTO crm_whatsapp_templates (name, title, category, template_text, is_default)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO crm_whatsapp_templates (name, title, category, template_text, is_default, meta_status)
+                VALUES (?, ?, ?, ?, ?, ?)
             `;
-            connection.query(sql, [name.trim(), title ? title.trim() : name.trim(), category, template_text.trim(), is_default ? 1 : 0], (err, res) => {
+            connection.query(sql, [name.trim(), title ? title.trim() : name.trim(), category, template_text.trim(), is_default ? 1 : 0, validMetaStatus], (err, res) => {
                 if (err) return reject(err);
-                resolve({ id: res.insertId, name, title, category, template_text, is_default });
+                resolve({ id: res.insertId, name, title, category, template_text, is_default, meta_status: validMetaStatus });
             });
         };
 
@@ -611,19 +737,22 @@ function createWhatsAppTemplateModel({ name, title, category = 'invoice', templa
     });
 }
 
-function updateWhatsAppTemplateModel(id, { name, title, category = 'invoice', template_text, is_default = 0 }) {
+function updateWhatsAppTemplateModel(id, { name, title, category = 'invoice', template_text, is_default = 0, meta_status }) {
     return new Promise((resolve, reject) => {
         if (!id) return reject(new Error('Template ID is required.'));
 
         const update = () => {
-            const sql = `
-                UPDATE crm_whatsapp_templates
-                SET name = ?, title = ?, category = ?, template_text = ?, is_default = ?, updated_at = NOW()
-                WHERE id = ?
-            `;
-            connection.query(sql, [name.trim(), title ? title.trim() : name.trim(), category, template_text.trim(), is_default ? 1 : 0, id], (err) => {
+            const validMetaStatus = meta_status ? meta_status.trim().toUpperCase() : null;
+            const sql = validMetaStatus 
+                ? `UPDATE crm_whatsapp_templates SET name = ?, title = ?, category = ?, template_text = ?, is_default = ?, meta_status = ?, updated_at = NOW() WHERE id = ?`
+                : `UPDATE crm_whatsapp_templates SET name = ?, title = ?, category = ?, template_text = ?, is_default = ?, updated_at = NOW() WHERE id = ?`;
+            const params = validMetaStatus
+                ? [name.trim(), title ? title.trim() : name.trim(), category, template_text.trim(), is_default ? 1 : 0, validMetaStatus, id]
+                : [name.trim(), title ? title.trim() : name.trim(), category, template_text.trim(), is_default ? 1 : 0, id];
+
+            connection.query(sql, params, (err) => {
                 if (err) return reject(err);
-                resolve({ id, name, title, category, template_text, is_default });
+                resolve({ id, name, title, category, template_text, is_default, meta_status: validMetaStatus });
             });
         };
 
@@ -1054,6 +1183,20 @@ function createInvoiceModel(invoiceData, adminUserId) {
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
         `;
 
+        const finalBankText = (bank_details_text && String(bank_details_text).trim())
+            ? String(bank_details_text).trim()
+            : (config?.account_number 
+                ? `${config.bank_name || 'STATE BANK OF INDIA'} ; A/C Holder : ${config.account_holder || 'SANDIP HALDER'}\nA/C NO : ${config.account_number} ; IFSC : ${config.ifsc_code}${config.upi_id ? ` ; UPI : ${config.upi_id}` : ''}`
+                : 'STATE BANK OF INDIA ; A/C Holder : SANDIP HALDER\nA/C NO : 34193984830 ; IFSC : SBIN0011367');
+
+        const finalTermsText = (terms_text && String(terms_text).trim())
+            ? String(terms_text).trim()
+            : (config?.terms_conditions || `1/ The itinerary is subject to change, modification, or rescheduling due to any disasters, emergencies, restrictions or any other unforeseen circumstances beyond our control.
+2/ Rest of the due amount should be paid to the assigned tour manager on day one.
+3/ Cancellations made within 30 days of the travel date are non-refundable.
+4/ Any action taken by the Forest Department for rule violations will be your responsibility.
+5/ Please carry a valid ID card for jungle permit verification and security checks.`);
+
         connection.query(insertSql, [
             finalInvoiceNo.trim(),
             formattedInvoiceDate,
@@ -1082,8 +1225,8 @@ function createInvoiceModel(invoiceData, adminUserId) {
             finalStatus === 'paid' ? new Date() : null,
             paymentLinkId,
             paymentUrl,
-            bank_details_text || '',
-            terms_text || '',
+            finalBankText,
+            finalTermsText,
             effectiveUserId
         ], async (err, result) => {
             if (err) {
@@ -1115,43 +1258,34 @@ function createInvoiceModel(invoiceData, adminUserId) {
                     }
                     if (!templateRecord) {
                         const templates = await getWhatsAppTemplatesModel({ category: 'invoice' });
-                        templateRecord = templates.find(t => t.is_default === 1) || templates[0];
+                        templateRecord = templates.find(t => t.is_default === 1) || templates.find(t => t.meta_status === 'APPROVED') || templates[0];
                     }
-
-                    const templateRawText = templateRecord ? templateRecord.template_text : `Hello {{customer_name}}, here is your safari invoice {{invoice_no}} for {{package_name}} on {{departure_date}}. Pay here: {{payment_link}}`;
-
-                    whatsappMessageText = renderWhatsAppTemplate(templateRawText, {
-                        ...invoiceData,
-                        invoice_no: finalInvoiceNo.trim(),
-                        package_name: extractedPackage,
-                        payment_url: paymentUrl,
-                        razorpay_payment_url: paymentUrl,
-                        company_name: config?.company_name || 'DELTA SAFARI',
-                        tagline: config?.tagline || 'WHERE EXPECTATIONS MEET REALITY',
-                        website: config?.website || 'sundarbandeltasafari.com',
-                        mobile_numbers: config?.mobile_numbers || '+91 7029533240'
-                    });
 
                     const cleanPhone = normalizePhoneNumber(customer_phone);
-                    const cloudRes = await sendWhatsAppCloudMessage(cleanPhone, whatsappMessageText);
+                    const { sendRes, messageBodyForLog } = await dispatchInvoiceWhatsApp({
+                        cleanPhone,
+                        customerName: customer_name,
+                        invoiceNo: finalInvoiceNo.trim(),
+                        packageName: extractedPackage,
+                        travelDate: departure_date_text,
+                        amount: total_due_amount || subtotal,
+                        pax: number_of_pax || 1,
+                        advanceReceived: advance_received || 0,
+                        dueAmount: total_due_amount || 0,
+                        paymentUrl,
+                        templateRecord,
+                        invoiceConfig: config
+                    });
 
-                    // Upsert contact and log message
-                    const contactRecord = await upsertWhatsAppContact(cleanPhone, customer_name.trim());
-                    if (contactRecord?.id) {
-                        await saveWhatsAppOutgoingMessage({
-                            contactId: contactRecord.id,
-                            messageId: cloudRes?.messageId || null,
-                            messageText: whatsappMessageText
-                        });
+                    whatsappMessageText = messageBodyForLog;
+                    whatsappSent = sendRes?.success || false;
+
+                    if (whatsappSent) {
+                        connection.query(
+                            `UPDATE crm_invoices SET whatsapp_message_sent = 1, whatsapp_sent_at = NOW() WHERE id = ?`,
+                            [invoiceId]
+                        );
                     }
-
-                    // Update invoice sent flag
-                    connection.query(
-                        `UPDATE crm_invoices SET whatsapp_message_sent = 1, whatsapp_sent_at = NOW() WHERE id = ?`,
-                        [invoiceId]
-                    );
-
-                    whatsappSent = cloudRes?.success || false;
                 } catch (wErr) {
                     console.error('[Create Invoice WhatsApp Dispatch Error]:', wErr.message || wErr);
                 }
@@ -1174,9 +1308,167 @@ function createInvoiceModel(invoiceData, adminUserId) {
 }
 
 /**
+ * Dispatch Invoice WhatsApp Message via Meta Approved Template or Free-Form Text
+ */
+async function dispatchInvoiceWhatsApp({
+    cleanPhone,
+    customerName,
+    invoiceNo,
+    packageName,
+    travelDate,
+    amount,
+    pax = 1,
+    advanceReceived = 0,
+    dueAmount = 0,
+    paymentUrl,
+    templateRecord = null,
+    customMessage = '',
+    invoiceConfig = null,
+    isDueReminder = false
+}) {
+    const custName = (customerName || 'Valued Guest').trim();
+    const invNo = (invoiceNo || '').trim();
+    const pkg = (packageName || 'Sundarban Safari Tour').trim();
+    const date = (travelDate || 'As scheduled').trim();
+    const payUrl = paymentUrl || '';
+    const amtStr = String(amount !== undefined && amount !== null && Number(amount) > 0 ? amount : (dueAmount > 0 ? dueAmount : 0));
+
+    let sendRes = null;
+    let messageBodyForLog = '';
+
+    const templateName = (templateRecord?.name || '').trim();
+    const isReminder = isDueReminder || templateName.toLowerCase().includes('due');
+    const isConfirm = templateName.toLowerCase().includes('confirm');
+
+    // Case 1: Custom text message override provided
+    if (customMessage && customMessage.trim()) {
+        messageBodyForLog = customMessage.trim();
+        sendRes = await sendWhatsAppCloudMessage(cleanPhone, messageBodyForLog);
+
+        // If Cloud API failed because customer is outside the 24-hour window (Error 131047),
+        // automatically fall back to delivering via approved Meta template
+        if (!sendRes?.success && (sendRes?.code === 131047 || (sendRes?.error && String(sendRes.error).includes('24 hours')))) {
+            console.log(`[WhatsApp Fallback] 24-hr customer window closed for +${cleanPhone}. Delivering via Meta template...`);
+            if (isReminder) {
+                sendRes = await sendWhatsAppTemplateMessage(cleanPhone, 'due_balance_reminder', [
+                    custName, date, invNo, pkg, amtStr, payUrl
+                ]);
+                if (!sendRes?.success) {
+                    sendRes = await sendWhatsAppTemplateMessage(cleanPhone, 'safari_invoice_payment', [
+                        custName, invNo, pkg, date, amtStr, payUrl
+                    ]);
+                }
+                messageBodyForLog = `Hello ${custName}, 👋\n\nThis is a gentle payment reminder for your upcoming safari with DELTA SAFARI on ${date}. 🌿🐅\n\n📄 Invoice No: ${invNo}\n🏝️ Package: ${pkg}\n💰 Due Balance Amount: ₹${Number(amtStr).toLocaleString('en-IN')}\n\n💳 Pay securely using this Razorpay link:\n${payUrl}\n\nFeel free to reply if you need any assistance! 🤝\n\nDELTA SAFARI.`;
+            } else {
+                sendRes = await sendWhatsAppTemplateMessage(cleanPhone, 'official_invoice_razorpay', [
+                    custName, invNo, pkg, date, amtStr, payUrl
+                ]);
+                if (!sendRes?.success) {
+                    sendRes = await sendWhatsAppTemplateMessage(cleanPhone, 'safari_invoice_payment', [
+                        custName, invNo, pkg, date, amtStr, payUrl
+                    ]);
+                }
+            }
+            if (sendRes?.success) {
+                sendRes.fallback_used = true;
+                sendRes.note = 'Delivered via Meta Approved Template because 24-hour customer service window was closed for free-form text.';
+            }
+        }
+    } else if (isReminder) {
+        // Case 2: Due Payment Reminder Template
+        sendRes = await sendWhatsAppTemplateMessage(cleanPhone, 'due_balance_reminder', [
+            custName,
+            date,
+            invNo,
+            pkg,
+            amtStr,
+            payUrl
+        ]);
+        // If due_balance_reminder is still pending review on Meta, deliver seamlessly via approved safari_invoice_payment
+        if (!sendRes?.success) {
+            sendRes = await sendWhatsAppTemplateMessage(cleanPhone, 'safari_invoice_payment', [
+                custName,
+                invNo,
+                pkg,
+                date,
+                amtStr,
+                payUrl
+            ]);
+        }
+        messageBodyForLog = `Hello ${custName}, 👋\n\nThis is a gentle payment reminder for your upcoming safari with DELTA SAFARI on ${date}. 🌿🐅\n\n📄 Invoice No: ${invNo}\n🏝️ Package: ${pkg}\n💰 Due Balance Amount: ₹${Number(amtStr).toLocaleString('en-IN')}\n\n💳 Pay securely using this Razorpay link:\n${payUrl}\n\nFeel free to reply if you need any assistance! 🤝\n\nDELTA SAFARI.`;
+    } else if (isConfirm) {
+        // Case 3: Booking Confirmation Template
+        sendRes = await sendWhatsAppTemplateMessage(cleanPhone, 'confirm_booking', [
+            custName,
+            invNo,
+            pkg,
+            date,
+            String(pax || 1),
+            String(advanceReceived || 0),
+            String(dueAmount || 0)
+        ]);
+        messageBodyForLog = `Dear ${custName}, your booking is CONFIRMED for ${pkg} on ${date}. Advance Paid: ₹${advanceReceived}, Balance Due: ₹${dueAmount}`;
+    } else {
+        // Case 4: Official Invoice with Razorpay Payment Link (Default on invoice creation)
+        sendRes = await sendWhatsAppTemplateMessage(cleanPhone, 'official_invoice_razorpay', [
+            custName,
+            invNo,
+            pkg,
+            date,
+            amtStr,
+            payUrl
+        ]);
+        // Seamless fallback to approved safari_invoice_payment if official_invoice_razorpay is in review
+        if (!sendRes?.success) {
+            sendRes = await sendWhatsAppTemplateMessage(cleanPhone, 'safari_invoice_payment', [
+                custName,
+                invNo,
+                pkg,
+                date,
+                amtStr,
+                payUrl
+            ]);
+        }
+
+        const templateRaw = templateRecord?.template_text || `Dear {{customer_name}},\n\nGreetings from DELTA SAFARI!\nHere are your booking & advance payment details:\n\n📄 Invoice No: {{invoice_no}}\n🏝️ Package: {{package_name}}\n🗓️ Travel Date: {{departure_date}}\n💰 Balance Due on Tour: ₹{{due_amount}}\n\n💳 PAY ADVANCE ONLINE\n👉 {{payment_link}}\n\nThank you for choosing DELTA SAFARI!`;
+        messageBodyForLog = renderWhatsAppTemplate(templateRaw, {
+            customer_name: custName,
+            invoice_no: invNo,
+            package_name: pkg,
+            departure_date: date,
+            due_amount: amtStr,
+            total_amount: amtStr,
+            advance_amount: String(advanceReceived || 0),
+            payment_url: payUrl,
+            razorpay_payment_url: payUrl,
+            company_name: invoiceConfig?.company_name || 'DELTA SAFARI',
+            tagline: invoiceConfig?.tagline || 'WHERE EXPECTATIONS MEET REALITY',
+            website: invoiceConfig?.website || 'deltasafari.in',
+            mobile_numbers: invoiceConfig?.mobile_numbers || '+91 7029533240'
+        });
+    }
+
+    // Upsert contact and log outgoing message into CRM WhatsApp hub
+    try {
+        const contactRecord = await upsertWhatsAppContact(cleanPhone, custName);
+        if (contactRecord?.id) {
+            await saveWhatsAppOutgoingMessage({
+                contactId: contactRecord.id,
+                messageId: sendRes?.messageId || null,
+                messageText: messageBodyForLog
+            });
+        }
+    } catch (logErr) {
+        console.warn('[WhatsApp Hub Logging Warning]:', logErr.message);
+    }
+
+    return { sendRes, messageBodyForLog };
+}
+
+/**
  * Send WhatsApp Invoice on-demand / Re-send
  */
-function sendInvoiceWhatsAppModel(invoiceId, { template_id = null, custom_message = '', payment_amount = null } = {}) {
+function sendInvoiceWhatsAppModel(invoiceId, { template_id = null, custom_message = '', payment_amount = null, is_due_reminder = false } = {}) {
     return new Promise(async (resolve, reject) => {
         try {
             const invoice = await getInvoiceDetailsModel(invoiceId);
@@ -1208,54 +1500,58 @@ function sendInvoiceWhatsAppModel(invoiceId, { template_id = null, custom_messag
                 );
             }
 
-            let messageText = custom_message;
-            if (!messageText || !messageText.trim()) {
-                let templateRecord = null;
-                if (template_id) {
-                    templateRecord = await getWhatsAppTemplateByIdModel(template_id);
-                }
-                if (!templateRecord) {
-                    const templates = await getWhatsAppTemplatesModel({ category: 'invoice' });
-                    templateRecord = templates.find(t => t.is_default === 1) || templates[0];
-                }
-                const templateRaw = templateRecord ? templateRecord.template_text : `Hello {{customer_name}}, your booking invoice is {{invoice_no}}. Pay here: {{payment_link}}`;
-
-                messageText = renderWhatsAppTemplate(templateRaw, {
-                    ...invoice,
-                    package_name: invoice.package_name || (invoice.items && invoice.items[0]?.description) || 'Sundarban Safari Package',
-                    payment_url: paymentUrl,
-                    company_name: config?.company_name || 'DELTA SAFARI',
-                    tagline: config?.tagline || 'WHERE EXPECTATIONS MEET REALITY',
-                    website: config?.website || 'sundarbandeltasafari.com',
-                    mobile_numbers: config?.mobile_numbers || '+91 7029533240'
-                });
+            let templateRecord = null;
+            if (is_due_reminder) {
+                const templates = await getWhatsAppTemplatesModel({ category: 'invoice' });
+                templateRecord = templates.find(t => t.name.toLowerCase().includes('due') || t.title.toLowerCase().includes('due')) || templates[0];
+            } else if (template_id) {
+                templateRecord = await getWhatsAppTemplateByIdModel(template_id);
+            }
+            if (!templateRecord && config?.default_whatsapp_template_id) {
+                templateRecord = await getWhatsAppTemplateByIdModel(config.default_whatsapp_template_id);
+            }
+            if (!templateRecord) {
+                const templates = await getWhatsAppTemplatesModel({ category: 'invoice' });
+                templateRecord = templates.find(t => t.is_default === 1) || templates[0];
             }
 
+            const payableAmt = payment_amount ? Number(payment_amount) : (Number(invoice.total_due_amount) || Number(invoice.subtotal) || 0);
             const cleanPhone = normalizePhoneNumber(invoice.customer_phone);
-            const sendRes = await sendWhatsAppCloudMessage(cleanPhone, messageText.trim());
 
-            // Save in chat history
-            const contactRecord = await upsertWhatsAppContact(cleanPhone, invoice.customer_name);
-            if (contactRecord?.id) {
-                await saveWhatsAppOutgoingMessage({
-                    contactId: contactRecord.id,
-                    messageId: sendRes?.messageId || null,
-                    messageText: messageText.trim()
-                });
+            const { sendRes, messageBodyForLog } = await dispatchInvoiceWhatsApp({
+                cleanPhone,
+                customerName: invoice.customer_name,
+                invoiceNo: invoice.invoice_no,
+                packageName: invoice.package_name || (invoice.items && invoice.items[0]?.description) || 'Sundarban Safari',
+                travelDate: invoice.departure_date_text,
+                amount: payableAmt,
+                pax: invoice.number_of_pax || 1,
+                advanceReceived: invoice.advance_received || 0,
+                dueAmount: invoice.total_due_amount || 0,
+                paymentUrl,
+                templateRecord,
+                customMessage: custom_message,
+                invoiceConfig: config,
+                isDueReminder: !!is_due_reminder
+            });
+
+            if (sendRes?.success) {
+                connection.query(
+                    `UPDATE crm_invoices SET whatsapp_message_sent = 1, whatsapp_sent_at = NOW() WHERE id = ?`,
+                    [invoice.id]
+                );
             }
-
-            connection.query(
-                `UPDATE crm_invoices SET whatsapp_message_sent = 1, whatsapp_sent_at = NOW() WHERE id = ?`,
-                [invoice.id]
-            );
 
             resolve({
-                success: true,
+                success: sendRes?.success || false,
                 cloud_api_sent: sendRes?.success || false,
                 payment_url: paymentUrl,
-                message_text: messageText.trim(),
+                message_text: messageBodyForLog,
                 phone: cleanPhone,
-                api_response: sendRes
+                api_response: sendRes,
+                error: sendRes?.error || null,
+                fallback_used: sendRes?.fallback_used || false,
+                note: sendRes?.note || (sendRes?.success ? 'WhatsApp message delivered successfully' : sendRes?.error)
             });
         } catch (error) {
             reject(error);

@@ -38,30 +38,31 @@ const setSiteSettings = asyncHandler(async (req, res, next) => {
         }
 
         const perticularSiteSettings = await getParticularSiteSettingsModel({ id: 1 });
+        const currentSettings = perticularSiteSettings && perticularSiteSettings.length > 0 ? perticularSiteSettings[0] : {};
         const files = req.files || {};
-        if (files.site_logo) {
-            if (perticularSiteSettings[0].site_logo) {
-                deleteFile(perticularSiteSettings[0].site_logo)
+        if (files.site_logo && files.site_logo[0]) {
+            if (currentSettings.site_logo) {
+                deleteFile(currentSettings.site_logo);
             }
-            payload.site_logo = files.site_logo[0].path;
+            payload.site_logo = files.site_logo[0].path ? files.site_logo[0].path.replace(/\\/g, '/') : files.site_logo[0].filename;
         }
-        if (files.site_favicon) {
-            if (perticularSiteSettings[0].site_favicon) {
-                deleteFile(perticularSiteSettings[0].site_favicon)
+        if (files.site_favicon && files.site_favicon[0]) {
+            if (currentSettings.site_favicon) {
+                deleteFile(currentSettings.site_favicon);
             }
-            payload.site_favicon = files.site_favicon[0].path;
+            payload.site_favicon = files.site_favicon[0].path ? files.site_favicon[0].path.replace(/\\/g, '/') : files.site_favicon[0].filename;
         }
-        if (files.og_image) {
-            if (perticularSiteSettings[0].og_image) {
-                deleteFile(perticularSiteSettings[0].og_image)
+        if (files.og_image && files.og_image[0]) {
+            if (currentSettings.og_image) {
+                deleteFile(currentSettings.og_image);
             }
-            payload.og_image = files.og_image[0].path;
+            payload.og_image = files.og_image[0].path ? files.og_image[0].path.replace(/\\/g, '/') : files.og_image[0].filename;
         }
-        if (files.twitter_image) {
-            if (perticularSiteSettings[0].twitter_image) {
-                deleteFile(perticularSiteSettings[0].twitter_image)
+        if (files.twitter_image && files.twitter_image[0]) {
+            if (currentSettings.twitter_image) {
+                deleteFile(currentSettings.twitter_image);
             }
-            payload.twitter_image = files.twitter_image[0].path;
+            payload.twitter_image = files.twitter_image[0].path ? files.twitter_image[0].path.replace(/\\/g, '/') : files.twitter_image[0].filename;
         }
 
         const sitesettings = await setSiteSettingsModel(payload, { id: 1 });
@@ -131,6 +132,7 @@ const setSeoPageSettings = asyncHandler(async (req, res, next) => {
             meta_description: data?.meta_description,
             meta_keywords: data?.meta_keywords,
             og_title: data?.og_title,
+            canonical_url: data?.canonical_url || null,
             page_id: urlDecode(data?.page_id)
         }
         const response = await createSeoPageSettingsModel(payload);

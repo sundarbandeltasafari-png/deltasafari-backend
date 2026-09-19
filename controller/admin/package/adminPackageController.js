@@ -2,7 +2,7 @@ const asyncHandler = require('express-async-handler');
 const md5 = require('md5');
 const fs = require('fs');
 const path = require('path');
-const { getAllPackageTypesModel, createPackageModel, createPackageAssetsModel, createPackageItinerariesModel, createPackagePoliciesModel, getAllPackageModel, getAllPackageItinerariesModel, getAllPackageAssetsModel, getAllPackagePoliciesModel, setPackageModel, getParticularPackageModel, deletePoliciesModel, deleteItinerariesModel, deleteAssets, deletePackageModel, getAllBookingsModel, getRawPackageByIdModel, checkDuplicateSlugModel } = require('../../../model/admin/package/adminPackageModel');
+const { getAllPackageTypesModel, createPackageModel, createPackageAssetsModel, createPackageItinerariesModel, createPackagePoliciesModel, getAllPackageModel, getAllPackageItinerariesModel, getAllPackageAssetsModel, getAllPackagePoliciesModel, setPackageModel, getParticularPackageModel, deletePoliciesModel, deleteItinerariesModel, deleteAssets, deletePackageModel, getAllBookingsModel, getRawPackageByIdModel, checkDuplicateSlugModel, getDefaultPoliciesModel, setDefaultPoliciesModel } = require('../../../model/admin/package/adminPackageModel');
 const { getPackageReferenceHotelsModel, linkPackageToHotels } = require('../../../model/admin/service/adminHotelModel');
 const slugify = require('slugify');
 const { urlDecode } = require('../../../helper/urlHelper');
@@ -49,6 +49,7 @@ const createPackage = asyncHandler(async (req, res, next) => {
             slug: generatedSlug,
             to_destination: body?.to_destination,
             from_destination: body?.from_destination,
+            city: body?.city && !isNaN(Number(body.city)) && Number(body.city) > 0 ? Number(body.city) : null,
             duration_days: body?.duration_days,
             duration_nights: body?.duration_nights,
             base_price: body?.base_price,
@@ -59,6 +60,7 @@ const createPackage = asyncHandler(async (req, res, next) => {
             agent_actual_price: body?.agent_actual_price || body?.actual_price,
             user_commission: body?.user_commission !== undefined ? Number(body.user_commission) : 500.00,
             package_type: body?.category,
+            platform: body?.platform || 'both',
             inclusions: JSON.stringify(body?.inclusions),
             exclusions: JSON.stringify(body?.exclusions)
         };
@@ -201,6 +203,7 @@ const editPackage = asyncHandler(async (req, res, next) => {
             slug: generatedSlug,
             to_destination: body?.to_destination,
             from_destination: body?.from_destination,
+            city: body?.city && !isNaN(Number(body.city)) && Number(body.city) > 0 ? Number(body.city) : null,
             duration_days: body?.duration_days,
             duration_nights: body?.duration_nights,
             base_price: body?.base_price,
@@ -211,6 +214,7 @@ const editPackage = asyncHandler(async (req, res, next) => {
             agent_actual_price: body?.agent_actual_price || body?.actual_price,
             user_commission: body?.user_commission !== undefined ? Number(body.user_commission) : 500.00,
             package_type: body?.category,
+            platform: body?.platform || 'both',
             inclusions: JSON.stringify(body?.inclusions),
             exclusions: JSON.stringify(body?.exclusions)
         };
@@ -433,6 +437,105 @@ const duplicatePackage = asyncHandler(async (req, res, next) => {
     }
 });
 
+const fallbackDefaultPolicies = [
+    {
+        id: 1,
+        title: "Booking and Payments",
+        bullets: [
+            "All bookings must be made with complete and accurate guest details.",
+            "A minimum deposit of 30% to 50% is required to confirm your reservation.",
+            "The remaining balance must be settled before departure or upon arrival as specified in the confirmation.",
+            "Bookings are subject to availability and are confirmed only upon receipt of payment confirmation."
+        ]
+    },
+    {
+        id: 2,
+        title: "Child Policy",
+        bullets: [
+            "Children between 0 to 3 years of age will be accommodated free of cost (without extra bed/seat).",
+            "Children aged above 3 years up to 7 years will be charged 50% of the total package cost.",
+            "Children aged above 7 years will be considered as adults and charged the full package rate.",
+            "Valid age proof (e.g. Aadhaar, Birth Certificate) may be requested during check-in for verification."
+        ]
+    },
+    {
+        id: 3,
+        title: "Cancellation and Refund Policy",
+        bullets: [
+            "Cancellations made 7 days or more before the travel date are eligible for partial refund or date rescheduling.",
+            "Cancellations made within 4 days of the departure date are strictly non-refundable.",
+            "In case of medical emergencies or natural calamities, rescheduling options or partial credit notes may be offered upon valid documentation."
+        ]
+    },
+    {
+        id: 4,
+        title: "Changes and Rescheduling",
+        bullets: [
+            "Date change or rescheduling requests must be submitted in writing at least 7 days prior to travel.",
+            "Rescheduling is subject to slot availability and seasonal tariff adjustments."
+        ]
+    },
+    {
+        id: 5,
+        title: "Important Travel Guidelines",
+        bullets: [
+            "All guests must carry a valid government-issued photo ID card (Aadhaar, Passport, Voter ID, or Driving License).",
+            "Please follow local eco-tourism guidelines and forest department regulations at all wildlife sanctuaries.",
+            "Itinerary timings and boat / safari routes are subject to weather, tidal conditions, and authority permissions."
+        ]
+    }
+];
+
+const getDefaultPolicies = asyncHandler(async (req, res, next) => {
+    try {
+        let policies = await getDefaultPoliciesModel();
+        if (!policies || !Array.isArray(policies) || policies.length === 0) {
+            policies = fallbackDefaultPolicies;
+        }
+        return res.status(200).json({
+            status: true,
+            msg: 'Default package policies retrieved.',
+            policies: policies
+        });
+    } catch (error) {
+        next(error);
+    }
+});
+
+const saveDefaultPolicies = asyncHandler(async (req, res, next) => {
+    try {
+        const body = req.body;
+        let policies = body?.policies;
+        if (typeof policies === 'string') {
+            try {
+                policies = JSON.parse(policies);
+            } catch (e) {}
+        }
+        if (!Array.isArray(policies) || policies.length === 0) {
+            return res.status(400).json({
+                status: false,
+                msg: 'Please provide valid policies array.'
+            });
+        }
+        // Normalize policies with IDs and clean bullets
+        const normalized = policies.map((p, idx) => ({
+            id: p.id || Date.now() + idx,
+            title: p.title || `Policy Section ${idx + 1}`,
+            bullets: Array.isArray(p.bullets) ? p.bullets.filter(b => typeof b === 'string' ? b.trim().length > 0 : Boolean(b)) : []
+        })).filter(p => p.title.trim().length > 0);
+
+        await setDefaultPoliciesModel(normalized);
+
+        return res.status(200).json({
+            status: true,
+            msg: 'Default Terms & Conditions saved successfully! This default will be available for all new and existing packages.',
+            policies: normalized
+        });
+    } catch (error) {
+        next(error);
+    }
+});
+
 module.exports = {
     getAllPackageType,
     createPackage,
@@ -441,5 +544,7 @@ module.exports = {
     editPackage,
     deletePackage,
     getAllBookings,
-    duplicatePackage
+    duplicatePackage,
+    getDefaultPolicies,
+    saveDefaultPolicies
 }

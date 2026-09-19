@@ -5,13 +5,15 @@ const { getIO } = require('../socket/chatSocket');
 /**
  * GET Handler: Verify Meta Webhook Challenge
  */
-const verifyWebhook = (req, res) => {
+const verifyWebhook = async (req, res) => {
     try {
         const mode = req.query['hub.mode'];
         const token = req.query['hub.verify_token'];
         const challenge = req.query['hub.challenge'];
 
-        const expectedVerifyToken = process.env.WHATSAPP_VERIFY_TOKEN || 'deltasafari_wa_verify_2026';
+        const { getWhatsAppOtpConfig } = require('../helper/whatsappHelper');
+        const config = await getWhatsAppOtpConfig();
+        const expectedVerifyToken = (config.whatsapp_verify_token || process.env.WHATSAPP_VERIFY_TOKEN || 'deltasafari_wa_verify_2026').trim();
 
         if (mode && token) {
             if (mode === 'subscribe' && token === expectedVerifyToken) {

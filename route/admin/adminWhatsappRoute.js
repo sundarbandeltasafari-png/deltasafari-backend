@@ -11,7 +11,17 @@ const {
     toggleLeadManager,
     assignLead,
     createManualLead,
-    deleteContact
+    deleteContact,
+    getWhatsAppOtpSettings,
+    updateWhatsAppOtpSettings,
+    sendTestWhatsAppOtp,
+    getWhatsAppTemplatesList,
+    createWhatsAppTemplateItem,
+    deleteWhatsAppTemplateItem,
+    updateWhatsAppTemplateItem,
+    publishWhatsAppTemplateToMeta,
+    updateWhatsAppTemplateStatus,
+    syncMetaTemplatesStatus
 } = require('../../controller/admin/whatsappAdminController');
 
 // All endpoints protected with adminAuthMiddleWare
@@ -23,9 +33,24 @@ router.post('/send', adminAuthMiddleWare, sendMessage);
 router.get('/stats', adminAuthMiddleWare, getStats);
 router.get('/config-status', adminAuthMiddleWare, getConfigStatus);
 
-// Delete Contact / Lead (Super Admin only)
-router.delete('/contacts/:contactId', superAdminAuthMiddleWare, deleteContact);
-router.post('/contacts/:contactId/delete', superAdminAuthMiddleWare, deleteContact);
+// WhatsApp OTP & Template Settings Endpoints
+router.get('/otp-settings', adminAuthMiddleWare, getWhatsAppOtpSettings);
+router.post('/otp-settings', adminAuthMiddleWare, updateWhatsAppOtpSettings);
+router.put('/otp-settings', adminAuthMiddleWare, updateWhatsAppOtpSettings);
+router.post('/test-otp', adminAuthMiddleWare, sendTestWhatsAppOtp);
+
+// WhatsApp Templates Management
+router.get('/templates', adminAuthMiddleWare, getWhatsAppTemplatesList);
+router.post('/templates', adminAuthMiddleWare, createWhatsAppTemplateItem);
+router.put('/templates/:id', adminAuthMiddleWare, updateWhatsAppTemplateItem);
+router.post('/templates/:id/publish', adminAuthMiddleWare, publishWhatsAppTemplateToMeta);
+router.post('/templates/:id/status', adminAuthMiddleWare, updateWhatsAppTemplateStatus);
+router.get('/templates/sync-meta', adminAuthMiddleWare, syncMetaTemplatesStatus);
+router.delete('/templates/:id', adminAuthMiddleWare, deleteWhatsAppTemplateItem);
+
+// Delete Contact / Lead (Admin & Super Admin)
+router.delete('/contacts/:contactId', adminAuthMiddleWare, deleteContact);
+router.post('/contacts/:contactId/delete', adminAuthMiddleWare, deleteContact);
 
 // Lead Distribution & Assignment Endpoints (Super Admin)
 router.get('/lead-managers', adminAuthMiddleWare, getLeadManagers);

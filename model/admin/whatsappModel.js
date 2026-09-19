@@ -195,9 +195,16 @@ function getWhatsAppContactsList({ search = '', limit = 50, offset = 0, requesti
 
         // 3. Search query filter
         if (search && search.trim() !== '') {
-            const term = `%${search.trim()}%`;
-            conditions.push(`(c.name LIKE ? OR c.wa_id LIKE ? OR m_last.message_text LIKE ?)`);
-            params.push(term, term, term);
+            const rawTerm = search.trim();
+            const term = `%${rawTerm}%`;
+            const cleanNum = rawTerm.replace(/[^0-9]/g, '');
+            if (cleanNum && !isNaN(Number(cleanNum))) {
+                conditions.push(`(c.name LIKE ? OR c.wa_id LIKE ? OR c.id = ? OR m_last.message_text LIKE ?)`);
+                params.push(term, `%${cleanNum}%`, Number(cleanNum), term);
+            } else {
+                conditions.push(`(c.name LIKE ? OR c.wa_id LIKE ? OR m_last.message_text LIKE ?)`);
+                params.push(term, term, term);
+            }
         }
 
         const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -638,6 +645,7 @@ function createManualLeadModel({
                     package_rate: package_rate || '',
                     extra_note: extra_note || (messageText ? `Initial message: ${messageText}` : 'Manual lead created'),
                     next_followup_date: next_followup_date || null,
+                    is_converted: 0,
                     admin_user_id: currentUserId || 1
                 });
             } catch (fErr) {

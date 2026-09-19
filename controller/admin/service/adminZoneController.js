@@ -119,8 +119,10 @@ const setZone = asyncHandler(async (req, res) => {
             og_title: req?.body?.og_title || req?.body?.meta_title || req?.body?.name,
             og_description: req?.body?.og_description || req?.body?.meta_description || req?.body?.description,
             robots_meta: req?.body?.robots_meta || 'index, follow',
-            slug: slugify(req?.body?.name, { replacement: '-', remove: undefined, lower: true, strict: false, locale: 'vi', trim: true }),
-            tourist_guide: req?.body?.tourist_guide !== undefined ? (typeof req.body.tourist_guide === 'object' ? JSON.stringify(req.body.tourist_guide) : req.body.tourist_guide) : null
+            slug: slugify(req?.body?.name, { replacement: '-', remove: undefined, lower: true, strict: false, locale: 'vi', trim: true })
+        }
+        if (req?.body?.tourist_guide !== undefined) {
+            zoneData.tourist_guide = typeof req.body.tourist_guide === 'object' ? JSON.stringify(req.body.tourist_guide) : req.body.tourist_guide;
         }
         if (req.file) {
             zoneData.image = req.file.path;

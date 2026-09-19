@@ -17,13 +17,6 @@ router.route('/editSiteSettings').put(adminAuthMiddleWare, uploadSiteSettings.fi
 
 router.route('/getAllPages').post(adminAuthMiddleWare, getAllPages);
 
-const uploadPageSettings = createUploader('image', 'siteSettings');
-router.route('/editSiteSettings').put(adminAuthMiddleWare, uploadSiteSettings.fields([
-    { name: 'site_logo', maxCount: 1 },
-    { name: 'site_favicon', maxCount: 1 },
-    { name: 'og_image', maxCount: 1 },
-    { name: 'twitter_image', maxCount: 1 }
-]), setSiteSettings);
 
 router.route('/getFaqPage').post(adminAuthMiddleWare, getFaqPage);
 router.route('/setFaqPageSettings').put(adminAuthMiddleWare, uploadSiteSettings.fields([

@@ -140,7 +140,7 @@ const updateInvoiceConfig = asyncHandler(async (req, res) => {
  * @route GET /admin/crm/invoices/templates
  */
 const getWhatsAppTemplates = asyncHandler(async (req, res) => {
-    const { category = '' } = req.query;
+    const category = (req.query.category || 'invoice').trim();
     const templates = await getWhatsAppTemplatesModel({ category });
     res.status(200).json({
         status: true,
@@ -225,12 +225,21 @@ const createInvoice = asyncHandler(async (req, res) => {
 const sendInvoiceWhatsApp = asyncHandler(async (req, res) => {
     const { id } = req.params;
     const result = await sendInvoiceWhatsAppModel(id, req.body);
+    if (!result.success) {
+        return res.status(400).json({
+            status: false,
+            data: result,
+            msg: result.error || 'Failed to deliver WhatsApp message via Meta Cloud API.'
+        });
+    }
     res.status(200).json({
         status: true,
         data: result,
-        msg: result.cloud_api_sent 
-            ? '🚀 WhatsApp invoice message delivered successfully!' 
-            : 'WhatsApp invoice message logged to CRM chat.'
+        msg: req.body?.is_due_reminder
+            ? '🔔 Due Payment Reminder with Razorpay link sent successfully!'
+            : result.fallback_used 
+            ? '🚀 WhatsApp payment link delivered via Meta template (Customer outside 24-hr window)!'
+            : '🚀 WhatsApp invoice message delivered successfully!'
     });
 });
 

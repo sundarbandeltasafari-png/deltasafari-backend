@@ -24,7 +24,7 @@ function setSiteSettingsModel(details, condition) {
     const customcondition = buildCondition(condition);
     const safeDetails = {};
     Object.keys(details).forEach(key => {
-        if (details[key] !== null && details[key] !== undefined && details[key] !== '') {
+        if (details[key] !== null && details[key] !== undefined) {
             safeDetails[key] = details[key];
         }
     });

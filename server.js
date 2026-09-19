@@ -83,13 +83,23 @@ app.use('/api/whatsapp-webhook', whatsappWebhookRoute);
 app.use('/webhook/whatsapp.php', whatsappWebhookRoute);
 
 app.use('/auth', authRoute)
+app.use('/api/auth', authRoute)
 app.use('/user', userRoute)
+app.use('/api/user', userRoute)
 app.use('/service', serviceRoute)
+app.use('/api/service', serviceRoute)
+app.use('/service/sundarban', require('./route/sundarbanPublicRoute'))
+app.use('/sundarban', require('./route/sundarbanPublicRoute'))
+app.use('/api/sundarban', require('./route/sundarbanPublicRoute'))
 app.use('/contact-query', contactQueryRoute)
 app.use('/contact-queries', contactQueryRoute)
+app.use('/api/contact-query', contactQueryRoute)
+app.use('/api/contact-queries', contactQueryRoute)
 
 // Admin
 app.use('/admin', adminAuthRoute)
+app.use('/admin/sundarban', require('./route/admin/adminSundarbanRoute'))
+app.use('/api/admin/sundarban', require('./route/admin/adminSundarbanRoute'))
 app.use('/admin/user', adminUserRoute)
 app.use('/admin/service', adminServiceRoute)
 app.use('/admin/package', adminPackageRoute)

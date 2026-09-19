@@ -181,8 +181,15 @@ const getSiteSettings = asyncHandler(async (req, res, next) => {
         const siteSettings = await getSiteSettingsConditionModel({ id: 1 });
         const contacts = await getContactChannelsConditionModel();
         const offices = await getOfficesConditionModel({ office_type: 'Head office' });
-        siteSettings.contacts = contacts;
-        siteSettings.offices = offices;
+        if (siteSettings) {
+            siteSettings.contacts = contacts;
+            siteSettings.offices = offices;
+            // CRITICAL SECURITY: Never leak credentials in public API responses
+            delete siteSettings.google_client_secret;
+            delete siteSettings.google_auth_token;
+            delete siteSettings.whatsapp_access_token;
+            delete siteSettings.whatsapp_verify_token;
+        }
         return res.status(200).json({ status: true, msg: 'Site settings found!', siteSettings: siteSettings })
     } catch (error) {
         next(error)
@@ -279,7 +286,8 @@ const createHolidayEnquiry = asyncHandler(async (req, res) => {
                 include_flights: body.include_flights ? 1 : 0,
                 budget: body.budget || body.budget_band || null,
                 message: body.notes || body.message || null,
-                status: body.status !== undefined ? body.status : 'Pending'
+                status: body.status !== undefined ? body.status : 'Pending',
+                platform: body.platform || 'deltasafari'
             };
 
             const filteredData = {};
