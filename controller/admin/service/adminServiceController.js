@@ -159,21 +159,22 @@ const createHolidayEnquiryWhatsAppLead = asyncHandler(async (req, res) => {
             return res.status(404).json({ status: false, msg: 'Custom package enquiry not found.' });
         }
 
-        const phone = enquiry.phone;
+        const phone = req.body?.phone || enquiry.phone;
         if (!phone || !String(phone).trim()) {
             return res.status(400).json({ status: false, msg: 'Phone number is missing for this enquiry.' });
         }
 
-        const name = (enquiry.full_name || enquiry.name || '').trim() || 'Custom Package Lead';
-        const email = enquiry.email || '';
-        const destination = enquiry.destination || 'Custom Tour';
-        const travelDate = enquiry.departure_date || enquiry.travel_date || null;
-        const adults = enquiry.adults_count || enquiry.adults || 2;
-        const children = enquiry.children_count || enquiry.children || 0;
-        const infants = enquiry.infants_count || 0;
-        const bookingDays = enquiry.duration_days || 1;
-        const budget = enquiry.budget || enquiry.budget_band || '';
-        const notes = enquiry.special_notes || enquiry.message || '';
+        const name = (req.body?.full_name || req.body?.name || enquiry.full_name || enquiry.name || '').trim() || 'Custom Package Lead';
+        const email = req.body?.email !== undefined ? req.body.email : (enquiry.email || '');
+        const destination = req.body?.destination || enquiry.destination || 'Custom Tour';
+        const travelDate = req.body?.travel_date || enquiry.departure_date || enquiry.travel_date || null;
+        const adults = req.body?.adults_count || req.body?.adults || enquiry.adults_count || enquiry.adults || 2;
+        const children = req.body?.children_count || req.body?.children || enquiry.children_count || enquiry.children || 0;
+        const infants = req.body?.infants_count || enquiry.infants_count || 0;
+        const bookingDays = req.body?.duration_days || req.body?.booking_days || enquiry.duration_days || 1;
+        const budget = req.body?.budget !== undefined ? req.body.budget : (enquiry.budget || enquiry.budget_band || '');
+        const notes = req.body?.message !== undefined ? req.body.message : (enquiry.special_notes || enquiry.message || '');
+        const assigned_to = req.body?.assigned_to !== undefined ? req.body.assigned_to : 'auto';
 
         const packageName = destination ? `Custom Package: ${destination}` : 'Custom Package';
         const extraNote = `[Custom Package Enquiry #${enquiry.id}] Destination: ${destination} | Guests: ${adults} Adults, ${children} Children | Travel Date: ${travelDate || 'N/A'} | Budget: ${budget || 'N/A'}${notes ? ` | Notes: ${notes}` : ''}`;
@@ -183,7 +184,7 @@ const createHolidayEnquiryWhatsAppLead = asyncHandler(async (req, res) => {
             name,
             phone,
             email,
-            assigned_to: 'auto',
+            assigned_to,
             lead_type: 'warm',
             travel_destination: destination,
             travel_date: travelDate,
@@ -201,8 +202,39 @@ const createHolidayEnquiryWhatsAppLead = asyncHandler(async (req, res) => {
 
         const contactId = leadResult.contact_id;
 
-        // Link holiday_enquiries record to whatsapp_lead_id
-        await updateHolidayEnquiryModel({ whatsapp_lead_id: contactId }, enquiry.id);
+        // Link holiday_enquiries record to whatsapp_lead_id and update fields if modified
+        const updatePayload = {
+            whatsapp_lead_id: contactId
+        };
+        if (req.body?.full_name || req.body?.name) {
+            updatePayload.full_name = (req.body.full_name || req.body.name).trim();
+            updatePayload.name = updatePayload.full_name;
+        }
+        if (req.body?.phone) updatePayload.phone = req.body.phone;
+        if (req.body?.email !== undefined) updatePayload.email = req.body.email;
+        if (req.body?.destination) updatePayload.destination = req.body.destination;
+        if (req.body?.departure_city) updatePayload.departure_city = req.body.departure_city;
+        if (req.body?.travel_date) updatePayload.travel_date = req.body.travel_date;
+        if (req.body?.duration_days) updatePayload.duration_days = Number(req.body.duration_days);
+        if (req.body?.duration_nights !== undefined) updatePayload.duration_nights = Number(req.body.duration_nights);
+        if (req.body?.adults_count || req.body?.adults) {
+            updatePayload.adults_count = Number(req.body.adults_count || req.body.adults);
+            updatePayload.adults = String(updatePayload.adults_count);
+        }
+        if (req.body?.children_count !== undefined || req.body?.children !== undefined) {
+            updatePayload.children_count = Number(req.body.children_count !== undefined ? req.body.children_count : req.body.children);
+            updatePayload.children = String(updatePayload.children_count);
+        }
+        if (req.body?.hotel_category) updatePayload.hotel_category = req.body.hotel_category;
+        if (req.body?.meal_plan) updatePayload.meal_plan = req.body.meal_plan;
+        if (req.body?.cab_type) updatePayload.cab_type = req.body.cab_type;
+        if (req.body?.budget !== undefined) updatePayload.budget = req.body.budget;
+        if (req.body?.message !== undefined || req.body?.special_notes !== undefined) {
+            updatePayload.message = req.body.message !== undefined ? req.body.message : req.body.special_notes;
+        }
+        if (req.body?.status) updatePayload.status = req.body.status;
+
+        await updateHolidayEnquiryModel(updatePayload, enquiry.id);
 
         return res.status(200).json({
             status: true,

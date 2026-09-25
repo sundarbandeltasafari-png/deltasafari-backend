@@ -328,8 +328,35 @@ const buildCustomEnquiryConfirmationHtml = (enquiry, userName = "Valued Client")
 };
 
 /**
+ * URL-safe token encoder for booking invoice downloads.
+ * Obfuscates internal numeric booking ID or invoice number into an encoded token.
+ * Example: 9 -> RFNfOQ
+ */
+const encodeInvoiceToken = (id) => {
+  if (!id) return '';
+  const raw = `DS_${id}`;
+  return Buffer.from(raw).toString('base64url');
+};
+
+/**
+ * URL-safe token decoder.
+ * Extracts booking ID or invoice number from encoded token,
+ * while gracefully supporting raw IDs / invoice numbers for backwards compatibility.
+ */
+const decodeInvoiceToken = (token) => {
+  if (!token) return '';
+  try {
+    const decoded = Buffer.from(String(token), 'base64url').toString('utf8');
+    const match = decoded.match(/^(?:DS|INV|BKG)_([a-zA-Z0-9\-_]+)$/);
+    if (match) return match[1];
+    if (!isNaN(decoded) || decoded.startsWith('INV-')) return decoded;
+  } catch (e) {}
+  return token;
+};
+
+/**
  * 6. Official Tax Invoice & Paid Booking Confirmation Email Template
- * Sent to BOTH Logged-in User and Admin upon Razorpay payment confirmation.
+ * Sent to BOTH Logged-in User and Admin upon online payment confirmation.
  */
 const buildInvoiceEmailHtml = (booking, userName = "Valued Traveler", isForAdmin = false) => {
   const bookingId = booking.id || booking.bookings_id || `BK-${Date.now().toString().slice(-6)}`;
@@ -340,14 +367,41 @@ const buildInvoiceEmailHtml = (booking, userName = "Valued Traveler", isForAdmin
   const travelersCount = booking.total_travelers || 1;
   const unitPrice = Number(booking.actual_price || (booking.total_cost / Math.max(1, travelersCount)) || 0);
   const totalAmount = Number(booking.total_cost || (unitPrice * travelersCount) || 0);
-  const paymentId = booking.razorpay_payment_id || "Online Verified";
-  const orderId = booking.razorpay_order_id || "N/A";
   const formattedDate = new Date().toLocaleDateString('en-IN', { year: 'numeric', month: 'short', day: 'numeric' });
+
+  // URL-safe encoded invoice token
+  const encodedToken = encodeInvoiceToken(bookingId);
+
+  // Determine domain based on origin platform (deltasafari.in vs sundarbandeltasafari)
+  const platform = String(booking.platform || '').toLowerCase();
+  let domain = 'https://deltasafari.in';
+
+  if (platform.includes('sundarban')) {
+      if (booking.domain) {
+          domain = String(booking.domain).replace(/\/+$/, '');
+      } else if (booking.site_url) {
+          domain = String(booking.site_url).replace(/\/+$/, '');
+      } else if (process.env.SUNDARBAN_DOMAIN) {
+          domain = process.env.SUNDARBAN_DOMAIN.replace(/\/+$/, '');
+      } else if (process.env.NODE_ENV === 'development' || !process.env.NODE_ENV) {
+          domain = 'http://localhost/sundarban-deltasafari';
+      } else {
+          domain = 'https://sundarbandeltasafari.com';
+      }
+  } else {
+      if (booking.domain && !booking.domain.includes('localhost')) {
+          domain = String(booking.domain).replace(/\/+$/, '');
+      } else {
+          domain = (process.env.DELTASAFARI_DOMAIN || 'https://deltasafari.in').replace(/\/+$/, '');
+      }
+  }
+
+  const invoiceDownloadUrl = `${domain}/booking/invoice/${encodedToken}`;
 
   const adminHeaderNotice = isForAdmin ? `
     <div style="background-color: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 10px; padding: 14px; margin-bottom: 20px; text-align: center;">
         <span style="color: #065f46; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">
-            🔔 Admin Operations Notice — New Paid Razorpay Booking
+            🔔 Admin Operations Notice — New Paid Online Booking
         </span>
         <p style="margin: 4px 0 0 0; font-size: 12px; color: #047857;">Payment verified and deposited. Record is updated in Admin Panel.</p>
     </div>
@@ -366,7 +420,7 @@ const buildInvoiceEmailHtml = (booking, userName = "Valued Traveler", isForAdmin
     </h2>
     <p class="paragraph" style="text-align: center; color: #64748b; font-size: 14px; margin-bottom: 24px;">
         ${isForAdmin 
-            ? `A direct payment has been processed via Razorpay. Below is the official tax invoice & reservation dossier.`
+            ? `A direct payment has been processed online. Below is the official tax invoice & reservation dossier.`
             : `Your holiday reservation with Delta Safari has been successfully paid and confirmed. Your official booking invoice is attached below.`
         }
     </p>
@@ -487,34 +541,50 @@ const buildInvoiceEmailHtml = (booking, userName = "Valued Traveler", isForAdmin
         </table>
     </div>
 
-    <!-- PAYMENT GATEWAY & TRANSACTION INFO -->
+    <!-- PAYMENT STATUS (NO RAW GATEWAY IDS) -->
     <div style="background-color: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 16px; margin-bottom: 24px;">
         <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
             <tr>
-                <td style="color: #166534; font-weight: 600;">Payment Gateway:</td>
-                <td style="color: #166534; font-weight: 700; text-align: right;">Razorpay Online (UPI / Card / NetBanking)</td>
+                <td style="color: #166534; font-weight: 600;">Payment Mode:</td>
+                <td style="color: #166534; font-weight: 700; text-align: right;">Prepaid Online</td>
             </tr>
-            <tr>
-                <td style="color: #166534; font-weight: 600; padding-top: 4px;">Razorpay Payment ID:</td>
-                <td style="color: #166534; font-family: monospace; font-weight: 700; text-align: right; padding-top: 4px;">${paymentId}</td>
-            </tr>
-            ${orderId !== 'N/A' ? `
-            <tr>
-                <td style="color: #166534; font-weight: 600; padding-top: 4px;">Razorpay Order ID:</td>
-                <td style="color: #166534; font-family: monospace; font-weight: 600; text-align: right; padding-top: 4px;">${orderId}</td>
-            </tr>` : ''}
             <tr>
                 <td style="color: #166534; font-weight: 600; padding-top: 4px;">Payment Status:</td>
-                <td style="color: #15803d; font-weight: 800; text-align: right; padding-top: 4px;">✓ COMPLETED & SETTLED</td>
+                <td style="color: #15803d; font-weight: 800; text-align: right; padding-top: 4px;">✓ COMPLETED &amp; SETTLED (Paid in Full)</td>
             </tr>
         </table>
     </div>
 
-    <!-- SUPPORT / CONTACT FOOTER -->
+    <!-- BANK DETAILS & TERMS FROM CRM INVOICE CONFIG -->
+    <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin-bottom: 20px; font-size: 12px; line-height: 1.5;">
+        <div style="margin-bottom: 8px;">
+            <strong style="color: #0f172a;">Official Bank Details:</strong><br>
+            <span style="color: #475569;">STATE BANK OF INDIA ; A/C Holder: SANDIP HALDER</span><br>
+            <span style="color: #475569;">A/C NO: 34193984830 ; IFSC: SBIN0011367</span>
+        </div>
+        <div>
+            <strong style="color: #0f172a;">Essential Expedition Terms:</strong>
+            <ul style="margin: 4px 0 0 0; padding-left: 20px; color: #64748b; font-size: 11.5px;">
+                <li>The itinerary is subject to weather/tidal modifications for safety.</li>
+                <li>Rest of due amount (if any) is payable to tour manager on day one.</li>
+                <li>Please carry an original Govt Photo ID (Aadhaar / Passport) for tiger reserve permits.</li>
+            </ul>
+        </div>
+    </div>
+
+    <!-- DOWNLOAD / VIEW INVOICE ACTION BUTTON (ENCODED URL & DOMAIN SPECIFIC) -->
+    <div style="text-align: center; margin-bottom: 24px;">
+        <a href="${invoiceDownloadUrl}" target="_blank" style="display: inline-block; background-color: #0f172a; color: #ffffff; padding: 13px 32px; border-radius: 8px; font-size: 14px; font-weight: 700; text-decoration: none; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.2);">
+            📄 View &amp; Download Official Tax Invoice (PDF)
+        </a>
+    </div>
+
+    <!-- SUPPORT / CONTACT FOOTER FROM CRM CONFIG -->
     <div style="background-color: ${BRAND_LIGHT_BG}; border: 1px solid ${BRAND_BORDER}; border-radius: 10px; padding: 16px; text-align: center;">
-        <p style="margin: 0; font-weight: 700; color: ${BRAND_COLOR}; font-size: 14px;">Delta Safari 24/7 Guest Support Desk</p>
+        <p style="margin: 0; font-weight: 700; color: ${BRAND_COLOR}; font-size: 14px;">DELTA SAFARI — Guest Expedition Support Desk</p>
         <p style="margin: 4px 0 0 0; font-size: 12px; color: #475569;">
-            Have questions regarding your boat boarding, itinerary customization, or pickup transfers? Call us anytime at <strong>+91 98765 43210</strong> or email <a href="mailto:support@deltasafari.com" style="color: ${BRAND_COLOR};">support@deltasafari.com</a>.
+            Canning, Herobhanga, South 24 Parganas - 743329 | MSME: UDYAM-WB-18-0109198<br>
+            Questions? Call us at <strong>+91 7029533240 &amp; +91 6297603562</strong> or email <a href="mailto:sundarban.deltasafari@gmail.com" style="color: ${BRAND_COLOR};">sundarban.deltasafari@gmail.com</a>.
         </p>
     </div>
   `;
@@ -623,6 +693,8 @@ module.exports = {
   buildBookingConfirmationHtml,
   buildCustomEnquiryConfirmationHtml,
   buildInvoiceEmailHtml,
-  buildAdminBookingInquiryHtml
+  buildAdminBookingInquiryHtml,
+  encodeInvoiceToken,
+  decodeInvoiceToken
 };
 

@@ -225,8 +225,8 @@ const createSundarbanCustomTourLead = asyncHandler(async (req, res) => {
             meal_plan: body.meal_plan || 'All Meals Included (Bengali Traditional Cuisine)',
             cab_type: body.cab_type || body.transport_type || 'AC Car / Launch Boat',
             budget: body.budget || body.budget_range || null,
-            message: body.special_notes || body.message || body.notes || 'Custom Sundarban Tour inquiry from sundarban-deltasafari website.',
-            status: 'Pending',
+            message: body.message || body.special_notes || body.notes || 'Custom Sundarban Tour inquiry.',
+            status: body.status || 'Pending',
             platform: 'sundarban-deltasafari'
         };
 
@@ -240,9 +240,13 @@ const createSundarbanCustomTourLead = asyncHandler(async (req, res) => {
             const refCode = `SUN-LEAD-${result.insertId}`;
             return res.status(200).json({
                 status: true,
-                msg: "Your custom Sundarban safari tour plan has been submitted successfully! Our destination specialist will get in touch shortly.",
+                msg: "Custom Sundarban safari tour lead created successfully!",
                 lead_id: result.insertId,
-                ref_code: refCode
+                ref_code: refCode,
+                lead: {
+                    id: result.insertId,
+                    ...candidateData
+                }
             });
         });
     } catch (error) {
@@ -373,6 +377,168 @@ const verifySundarbanRazorpayPayment = asyncHandler(async (req, res, next) => {
 const createSundarbanBooking = asyncHandler(async (req, res, next) => {
     req.body.platform = 'sundarban-deltasafari';
     return createBookings(req, res, next);
+});
+
+/**
+ * Send official invoice email and/or WhatsApp CRM template for a booking
+ */
+const sendSundarbanBookingNotification = asyncHandler(async (req, res) => {
+    const bookingId = req.body?.booking_id || req.query?.booking_id;
+    if (!bookingId) {
+        return res.status(400).json({ status: false, msg: 'Booking ID is required.' });
+    }
+
+    try {
+        const { getBookingByIdModel, updateBookingModel } = require('../model/service/packageModel');
+        const { sendPaidBookingInvoiceDualEmail } = require('../helper/serviceHelper');
+        const { sendWhatsAppBookingConfirmation } = require('../helper/whatsappHelper');
+        const { getInvoiceConfigModel } = require('../model/admin/invoiceModel');
+
+        const booking = await getBookingByIdModel(bookingId);
+        if (!booking) {
+            return res.status(404).json({ status: false, msg: 'Booking not found.' });
+        }
+
+        if (req.body?.domain) booking.domain = req.body.domain;
+        if (req.body?.site_url) booking.site_url = req.body.site_url;
+        if (req.body?.platform) booking.platform = req.body.platform;
+
+        const config = await getInvoiceConfigModel();
+
+        // 1. Ensure crm_invoices record exists
+        const invCandidate = booking.invoice_number || `INV-${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(booking.id).padStart(6, '0')}`;
+        
+        await new Promise((resolve) => {
+            connection.query(`SELECT id FROM crm_invoices WHERE invoice_no = ? LIMIT 1`, [invCandidate], (err, rows) => {
+                if (!err && rows && rows.length > 0) {
+                    return resolve(rows[0]);
+                }
+
+                const packageName = booking.package_title || booking.title || booking.package_name || 'Sundarban Tour Package';
+                const totalAmount = Number(booking.total_cost || 0);
+                const pax = Number(booking.total_travelers || 1);
+                const unitPrice = Number(booking.actual_price || (totalAmount / Math.max(1, pax)));
+                const isPaid = (booking.payment_status === 'PAID' || booking.payment_status == 1);
+
+                const itemsJson = JSON.stringify([{
+                    sn: 1,
+                    description: `${packageName} (${pax} Guests)`,
+                    rate: unitPrice,
+                    person: pax,
+                    amount: totalAmount
+                }]);
+
+                const bankText = config?.account_number
+                    ? `${config.bank_name || 'STATE BANK OF INDIA'} ; A/C Holder : ${config.account_holder || 'SANDIP HALDER'}\nA/C NO : ${config.account_number} ; IFSC : ${config.ifsc_code}${config.upi_id ? ` ; UPI : ${config.upi_id}` : ''}`
+                    : 'STATE BANK OF INDIA ; A/C Holder : SANDIP HALDER\nA/C NO : 34193984830 ; IFSC : SBIN0011367';
+
+                const termsText = config?.terms_conditions || `1/ The itinerary is subject to change, modification, or rescheduling due to any disasters, emergencies, restrictions or any other unforeseen circumstances beyond our control.
+2/ Rest of the due amount should be paid to the assigned tour manager on day one.
+3/ Cancellations made within 30 days of the travel date are non-refundable.
+4/ Any action taken by the Forest Department for rule violations will be your responsibility.
+5/ Please carry a valid ID card for jungle permit verification and security checks.`;
+
+                const insertSql = `
+                    INSERT INTO crm_invoices (
+                        invoice_no, invoice_date, customer_name, customer_address, customer_phone,
+                        customer_email, pickup_drop, package_name, number_of_pax, room_required,
+                        food_preference, departure_date_text, items_json, subtotal, gst_percent,
+                        gst_amount, discount_amount, advance_note, advance_received, total_due_amount,
+                        payment_status, payment_method, payment_note, payment_verified_at,
+                        bank_details_text, terms_text, created_by, created_at
+                    ) VALUES (?, NOW(), ?, 'West Bengal', ?, ?, ?, ?, ?, '1 AC Room', 'Standard Menu', ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NOW())
+                `;
+
+                connection.query(insertSql, [
+                    invCandidate,
+                    booking.customer_name || 'Valued Guest',
+                    booking.customer_phone || '',
+                    booking.customer_email || null,
+                    booking.customer_comment || 'Godkhali / Canning',
+                    packageName,
+                    pax,
+                    booking.departure_date ? new Date(booking.departure_date).toLocaleDateString('en-IN') : 'Scheduled',
+                    itemsJson,
+                    totalAmount,
+                    isPaid ? 'Razorpay Online Settlement' : 'Booking Advance',
+                    isPaid ? totalAmount : 0,
+                    isPaid ? 0 : totalAmount,
+                    isPaid ? 'paid' : 'unpaid',
+                    booking.payment_method || 'RAZORPAY',
+                    booking.razorpay_payment_id ? `Razorpay Txn: ${booking.razorpay_payment_id}` : null,
+                    isPaid ? new Date() : null,
+                    bankText,
+                    termsText
+                ], (insErr, insRes) => {
+                    if (!insErr && insRes?.insertId) {
+                        connection.query(`UPDATE bookings SET invoice_number = ? WHERE id = ?`, [invCandidate, booking.id]);
+                        booking.invoice_number = invCandidate;
+                    }
+                    resolve();
+                });
+            });
+        });
+
+        // 2. Fetch User to determine login channel (Email vs WhatsApp)
+        let userChannel = '';
+        if (booking.user_id) {
+            const userRows = await new Promise((res) => {
+                connection.query(`SELECT notification_channel, email, phone FROM user_master WHERE id = ? LIMIT 1`, [booking.user_id], (err, rows) => {
+                    res(!err && rows ? rows : []);
+                });
+            });
+            if (userRows.length > 0 && userRows[0].notification_channel) {
+                userChannel = String(userRows[0].notification_channel).toLowerCase();
+            }
+        }
+
+        const customerEmail = booking.customer_email || booking.user_account_email;
+        const customerPhone = booking.customer_phone || booking.phone;
+        const customerName = booking.customer_name || 'Valued Traveler';
+
+        let emailSent = false;
+        let whatsappSent = false;
+
+        // If user logged in through Email (or email provided):
+        if (userChannel === 'email' || (!userChannel && customerEmail)) {
+            if (customerEmail) {
+                sendPaidBookingInvoiceDualEmail(customerEmail, customerName, booking);
+                emailSent = true;
+            }
+        }
+
+        // If user logged in through WhatsApp (or phone provided):
+        if (userChannel === 'whatsapp' || (!userChannel && customerPhone)) {
+            if (customerPhone) {
+                await sendWhatsAppBookingConfirmation(customerPhone, customerName, booking);
+                whatsappSent = true;
+            }
+        }
+
+        // If neither was matched specifically (e.g. user had both or channel wasn't set), notify both available channels
+        if (!emailSent && customerEmail) {
+            sendPaidBookingInvoiceDualEmail(customerEmail, customerName, booking);
+            emailSent = true;
+        }
+        if (!whatsappSent && customerPhone) {
+            await sendWhatsAppBookingConfirmation(customerPhone, customerName, booking);
+            whatsappSent = true;
+        }
+
+        await updateBookingModel({ email_sent_to_user: 1 }, booking.id || bookingId);
+
+        return res.status(200).json({
+            status: true,
+            msg: 'Booking notifications processed successfully.',
+            invoice_no: booking.invoice_number || invCandidate,
+            email_sent: emailSent,
+            whatsapp_sent: whatsappSent,
+            channel: userChannel || 'omnichannel'
+        });
+    } catch (error) {
+        console.error('[sendSundarbanBookingNotification Error]:', error);
+        return res.status(500).json({ status: false, msg: error.message });
+    }
 });
 
 /**
@@ -688,6 +854,9 @@ const updateSundarbanPageSeo = asyncHandler(async (req, res) => {
     connection.query("SELECT id FROM sundarban_page_seo WHERE page_key = ?", [pageKey], (err, rows) => {
         if (err) return res.status(500).json({ status: false, msg: err.message });
         if (rows && rows.length > 0) {
+            if (Object.keys(payload).length === 0) {
+                return res.status(200).json({ status: true, msg: "Page SEO details updated successfully!" });
+            }
             connection.query("UPDATE sundarban_page_seo SET ? WHERE page_key = ?", [payload, pageKey], (uErr) => {
                 if (uErr) return res.status(500).json({ status: false, msg: uErr.message });
                 return res.status(200).json({ status: true, msg: "Page SEO details updated successfully!" });
@@ -716,6 +885,7 @@ const uploadSundarbanImage = asyncHandler(async (req, res) => {
         status: true,
         msg: "Image uploaded successfully!",
         url: imagePath,
+        path: imagePath,
         full_url: `${req.protocol}://${req.get('host')}/${imagePath}`
     });
 });
@@ -745,6 +915,7 @@ const updateSundarbanBranding = asyncHandler(async (req, res) => {
         if (mobile_logo !== undefined) payload.mobile_logo = mobile_logo;
         if (favicon !== undefined) payload.favicon = favicon;
         if (apple_touch_icon !== undefined) payload.apple_touch_icon = apple_touch_icon;
+        payload.updated_at = new Date();
 
         connection.query("SELECT id FROM sundarban_settings ORDER BY id ASC LIMIT 1", (err, rows) => {
             if (err) return res.status(500).json({ status: false, msg: err.message });
@@ -779,6 +950,7 @@ module.exports = {
     createSundarbanRazorpayOrder,
     verifySundarbanRazorpayPayment,
     createSundarbanBooking,
+    sendSundarbanBookingNotification,
     getSundarbanGuide,
     updateSundarbanGuide,
     getSundarbanGallery,

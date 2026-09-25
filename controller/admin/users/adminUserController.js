@@ -444,19 +444,20 @@ const getParticularUser = asyncHandler(async (req, res, next) => {
         const savedPackages = await new Promise((resolve) => {
             connection.query(`
                 SELECT sp.id as saved_id, sp.created_at as saved_at,
-                       p.id as package_id, p.name as package_name, p.slug, p.price, p.offer_price,
-                       p.duration, p.duration_night, p.description,
+                       p.id as package_id, p.title as package_name, p.slug, p.base_price as price, p.actual_price as offer_price,
+                       p.duration_days as duration, p.duration_nights as duration_night, p.description,
                        pa.path as package_image, pt.name as package_type_name,
                        z.name as destination_name
                 FROM saved_packages sp
                 LEFT JOIN packages_master p ON sp.package_id = p.id
-                LEFT JOIN package_assets pa ON p.id = pa.package_id
+                LEFT JOIN package_assets pa ON p.id = pa.package_id AND (pa.type = 1 OR pa.type IS NULL)
                 LEFT JOIN package_types pt ON p.package_type = pt.id
                 LEFT JOIN zone z ON p.to_destination = z.id
                 WHERE sp.user_id = ?
                 GROUP BY sp.id
                 ORDER BY sp.id DESC
             `, [userId], (err, rows) => {
+                if (err) console.error("Error fetching saved packages for user:", err?.message);
                 resolve(rows || []);
             });
         });
@@ -464,16 +465,17 @@ const getParticularUser = asyncHandler(async (req, res, next) => {
         // 5. Fetch Bookings (matching user_id OR phone OR email)
         const bookings = await new Promise((resolve) => {
             connection.query(`
-                SELECT b.*, p.name as package_name, p.slug as package_slug, pa.path as package_image,
+                SELECT b.*, p.title as package_name, p.slug as package_slug, pa.path as package_image,
                        pt.name as package_type_name
                 FROM bookings b
                 LEFT JOIN packages_master p ON b.package_id = p.id
-                LEFT JOIN package_assets pa ON p.id = pa.package_id
+                LEFT JOIN package_assets pa ON p.id = pa.package_id AND (pa.type = 1 OR pa.type IS NULL)
                 LEFT JOIN package_types pt ON p.package_type = pt.id
                 WHERE b.user_id = ? OR (b.customer_phone = ? AND ? != '') OR (b.customer_email = ? AND ? != '')
                 GROUP BY b.id
                 ORDER BY b.id DESC
             `, [userId, userPhone, userPhone, userEmail, userEmail], (err, rows) => {
+                if (err) console.error("Error fetching bookings for user:", err?.message);
                 resolve(rows || []);
             });
         });
@@ -485,6 +487,7 @@ const getParticularUser = asyncHandler(async (req, res, next) => {
                 WHERE user_id = ? OR (phone = ? AND ? != '') OR (email = ? AND ? != '')
                 ORDER BY id DESC
             `, [userId, userPhone, userPhone, userEmail, userEmail], (err, rows) => {
+                if (err) console.error("Error fetching holiday enquiries for user:", err?.message);
                 resolve(rows || []);
             });
         });
@@ -496,6 +499,7 @@ const getParticularUser = asyncHandler(async (req, res, next) => {
                 WHERE user_id = ? OR (phone = ? AND ? != '') OR (email = ? AND ? != '')
                 ORDER BY id DESC
             `, [userId, userPhone, userPhone, userEmail, userEmail], (err, rows) => {
+                if (err) console.error("Error fetching corporate enquiries for user:", err?.message);
                 resolve(rows || []);
             });
         });
@@ -509,6 +513,7 @@ const getParticularUser = asyncHandler(async (req, res, next) => {
                 WHERE wt.user_id = ?
                 ORDER BY wt.id DESC
             `, [userId], (err, rows) => {
+                if (err) console.error("Error fetching wallet transactions for user:", err?.message);
                 resolve(rows || []);
             });
         });
@@ -520,6 +525,7 @@ const getParticularUser = asyncHandler(async (req, res, next) => {
                 WHERE user_id = ?
                 ORDER BY id DESC
             `, [userId], (err, rows) => {
+                if (err) console.error("Error fetching withdrawal requests for user:", err?.message);
                 resolve(rows || []);
             });
         });
@@ -532,6 +538,7 @@ const getParticularUser = asyncHandler(async (req, res, next) => {
                 WHERE referred_by_id = ?
                 ORDER BY id DESC
             `, [userId], (err, rows) => {
+                if (err) console.error("Error fetching referred users for user:", err?.message);
                 resolve(rows || []);
             });
         });
@@ -541,13 +548,14 @@ const getParticularUser = asyncHandler(async (req, res, next) => {
             connection.query(`
                 SELECT rt.*,
                        ru.first_name as referred_first_name, ru.last_name as referred_last_name,
-                       p.name as package_name
+                       p.title as package_name
                 FROM referral_transactions rt
                 LEFT JOIN user_master ru ON rt.referred_user_id = ru.id
                 LEFT JOIN packages_master p ON rt.package_id = p.id
                 WHERE rt.referrer_id = ?
                 ORDER BY rt.id DESC
             `, [userId], (err, rows) => {
+                if (err) console.error("Error fetching referral transactions for user:", err?.message);
                 resolve(rows || []);
             });
         });

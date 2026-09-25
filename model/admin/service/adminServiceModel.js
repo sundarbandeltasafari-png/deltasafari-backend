@@ -835,8 +835,13 @@ function getAllBookingsAdminModel() {
             to_destination_zone.name as to_destination_name, 
             from_destination_zone.name as from_destination_name,
             packages_master.inclusions, packages_master.exclusions,
-            agent_user.first_name as agent_first_name, agent_user.last_name as agent_last_name, 
-            agent_user.phone as agent_phone, agent_user.email as agent_email, agent_user.user_type as agent_user_type 
+            CASE WHEN bookings.user_type = 3 OR agent_user.user_type = 3 THEN agent_user.first_name ELSE NULL END as agent_first_name, 
+            CASE WHEN bookings.user_type = 3 OR agent_user.user_type = 3 THEN agent_user.last_name ELSE NULL END as agent_last_name, 
+            CASE WHEN bookings.user_type = 3 OR agent_user.user_type = 3 THEN agent_user.phone ELSE NULL END as agent_phone, 
+            CASE WHEN bookings.user_type = 3 OR agent_user.user_type = 3 THEN agent_user.email ELSE NULL END as agent_email,
+            agent_user.first_name as user_account_first_name,
+            agent_user.last_name as user_account_last_name,
+            agent_user.user_type as agent_user_type 
         FROM bookings 
         LEFT JOIN packages_master ON packages_master.id = bookings.package_id 
         LEFT JOIN user_master as agent_user ON agent_user.id = bookings.user_id 
@@ -872,8 +877,13 @@ function getParticularBookingAdminModel(id) {
             to_destination_zone.name as to_destination_name, 
             from_destination_zone.name as from_destination_name,
             packages_master.inclusions, packages_master.exclusions,
-            agent_user.first_name as agent_first_name, agent_user.last_name as agent_last_name, 
-            agent_user.phone as agent_phone, agent_user.email as agent_email, agent_user.user_type as agent_user_type 
+            CASE WHEN bookings.user_type = 3 OR agent_user.user_type = 3 THEN agent_user.first_name ELSE NULL END as agent_first_name, 
+            CASE WHEN bookings.user_type = 3 OR agent_user.user_type = 3 THEN agent_user.last_name ELSE NULL END as agent_last_name, 
+            CASE WHEN bookings.user_type = 3 OR agent_user.user_type = 3 THEN agent_user.phone ELSE NULL END as agent_phone, 
+            CASE WHEN bookings.user_type = 3 OR agent_user.user_type = 3 THEN agent_user.email ELSE NULL END as agent_email,
+            agent_user.first_name as user_account_first_name,
+            agent_user.last_name as user_account_last_name,
+            agent_user.user_type as agent_user_type 
         FROM bookings 
         LEFT JOIN packages_master ON packages_master.id = bookings.package_id 
         LEFT JOIN user_master as agent_user ON agent_user.id = bookings.user_id 

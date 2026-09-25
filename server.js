@@ -49,13 +49,19 @@ app.use(bodyParser.json({
 app.use(bodyParser.urlencoded({ extended: true }));
 
 // Serve files from the "uploads" folder
+const fs = require('fs');
 const uploadsPath = path.join(__dirname, 'uploads');
 app.use('/uploads', express.static(uploadsPath, {
     fallthrough: true // Allows Express to pass to next route if file is missing on disk
 }));
 
+// Serve files from sundarban-deltasafari images folder for fallback compatibility
+const sundarbanImagesPath = path.join(__dirname, '../sundarban-deltasafari/images');
+if (fs.existsSync(sundarbanImagesPath)) {
+    app.use('/images', express.static(sundarbanImagesPath, { fallthrough: true }));
+}
+
 console.log("Checking Absolute Static Path:", path.resolve(__dirname, 'uploads'));
-const fs = require('fs');
 console.log("Does folder exist?:", fs.existsSync(path.resolve(__dirname, 'uploads')));
 
 const whatsappWebhookRoute = require('./route/whatsappWebhookRoute');

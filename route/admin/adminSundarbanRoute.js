@@ -9,6 +9,7 @@ const {
     updateSundarbanSettings,
     getSundarbanPackages,
     getSundarbanLeads,
+    createSundarbanCustomTourLead,
     getSundarbanBookings,
     getSundarbanStats,
     getSundarbanGuide,
@@ -55,6 +56,7 @@ router.put('/guide', adminAuthMiddleWare, updateSundarbanGuide);
 // Gallery
 router.get('/gallery', adminAuthMiddleWare, getSundarbanGallery);
 router.post('/gallery', adminAuthMiddleWare, sundarbanUploader.single('image'), createSundarbanGalleryItem);
+router.post('/gallery/:id', adminAuthMiddleWare, sundarbanUploader.single('image'), updateSundarbanGalleryItem);
 router.put('/gallery/:id', adminAuthMiddleWare, sundarbanUploader.single('image'), updateSundarbanGalleryItem);
 router.delete('/gallery/:id', adminAuthMiddleWare, deleteSundarbanGalleryItem);
 
@@ -66,6 +68,7 @@ router.put('/about', adminAuthMiddleWare, updateSundarbanAbout);
 // FAQs
 router.get('/faqs', adminAuthMiddleWare, getSundarbanFaqs);
 router.post('/faqs', adminAuthMiddleWare, createSundarbanFaq);
+router.post('/faqs/:id', adminAuthMiddleWare, updateSundarbanFaq);
 router.put('/faqs/:id', adminAuthMiddleWare, updateSundarbanFaq);
 router.delete('/faqs/:id', adminAuthMiddleWare, deleteSundarbanFaq);
 
@@ -77,6 +80,7 @@ router.put('/contact', adminAuthMiddleWare, updateSundarbanContact);
 // User Reviews
 router.get('/reviews', adminAuthMiddleWare, getSundarbanReviews);
 router.post('/reviews', adminAuthMiddleWare, sundarbanUploader.single('image'), createSundarbanReview);
+router.post('/reviews/:id', adminAuthMiddleWare, sundarbanUploader.single('image'), updateSundarbanReview);
 router.put('/reviews/:id', adminAuthMiddleWare, sundarbanUploader.single('image'), updateSundarbanReview);
 router.delete('/reviews/:id', adminAuthMiddleWare, deleteSundarbanReview);
 
@@ -84,6 +88,8 @@ router.delete('/reviews/:id', adminAuthMiddleWare, deleteSundarbanReview);
 router.get('/seo', adminAuthMiddleWare, getSundarbanPageSeoList);
 router.get('/seo/:page_key', adminAuthMiddleWare, getSundarbanPageSeoParticular);
 router.post('/seo', adminAuthMiddleWare, sundarbanUploader.single('image'), updateSundarbanPageSeo);
+router.post('/seo/:page_key', adminAuthMiddleWare, sundarbanUploader.single('image'), updateSundarbanPageSeo);
+router.put('/seo', adminAuthMiddleWare, sundarbanUploader.single('image'), updateSundarbanPageSeo);
 router.put('/seo/:page_key', adminAuthMiddleWare, sundarbanUploader.single('image'), updateSundarbanPageSeo);
 
 // Generic Image Upload
@@ -91,6 +97,7 @@ router.post('/upload-image', adminAuthMiddleWare, sundarbanUploader.single('imag
 
 // Sundarban Leads
 router.get('/leads', adminAuthMiddleWare, getSundarbanLeads);
+router.post('/leads', adminAuthMiddleWare, createSundarbanCustomTourLead);
 
 // Sundarban Bookings
 router.get('/bookings', adminAuthMiddleWare, getSundarbanBookings);

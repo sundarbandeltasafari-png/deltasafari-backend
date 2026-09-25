@@ -649,21 +649,66 @@ const sendWhatsAppOtp = async (toPhoneNumber, recipientName, otp, type = 'regist
 };
 
 /**
- * Send official Booking Confirmation notification via WhatsApp
+ * Send official Booking Confirmation notification via WhatsApp using Meta-approved CRM template confirm_booking
  */
 const sendWhatsAppBookingConfirmation = async (toPhoneNumber, customerName, bookingData) => {
     const appName = process.env.APP_NAME || 'Delta Safari';
     const name = (customerName || bookingData.customer_name || 'Valued Traveler').trim();
-    const bookingId = bookingData.id || bookingData.bookings_id || bookingData.invoice_number || 'Confirmed';
-    const packageName = bookingData.package_title || bookingData.title || bookingData.package_name || 'Sundarban Safari Tour';
-    const travelDate = bookingData.departure_date || bookingData.booking_date || bookingData.travel_date || 'Upcoming';
+    const invoiceNo = String(bookingData.invoice_number || bookingData.invoice_no || ('INV-' + (bookingData.id || bookingData.bookings_id || 'CONFIRMED'))).trim();
+    const packageName = String(bookingData.package_title || bookingData.title || bookingData.package_name || 'Sundarban Safari Tour').trim();
+    
+    // Format travel date as DD/MM/YYYY
+    let travelDate = 'Scheduled Date';
+    const rawDate = bookingData.departure_date || bookingData.booking_date || bookingData.travel_date;
+    if (rawDate) {
+        try {
+            const d = new Date(rawDate);
+            if (!isNaN(d.getTime())) {
+                const day = String(d.getDate()).padStart(2, '0');
+                const month = String(d.getMonth() + 1).padStart(2, '0');
+                const year = d.getFullYear();
+                travelDate = `${day}/${month}/${year}`;
+            } else {
+                travelDate = String(rawDate);
+            }
+        } catch (e) {
+            travelDate = String(rawDate);
+        }
+    }
+
     const travelers = bookingData.total_travelers || bookingData.number_of_guest || (Number(bookingData.adults || 1) + Number(bookingData.children || 0));
+    const guestsText = `${travelers} Guest${travelers > 1 ? 's' : ''}`;
     const totalAmount = Number(bookingData.total_cost || bookingData.amount || 0);
-    const pickupLocation = bookingData.pickup_location || bookingData.pickup_point || 'Designated Pickup Hub';
+    const advancePaid = Number(bookingData.advance_received !== undefined && bookingData.advance_received !== null ? bookingData.advance_received : totalAmount);
+    const dueAmount = Number(bookingData.total_due_amount !== undefined && bookingData.total_due_amount !== null ? bookingData.total_due_amount : 0);
 
-    const textMessage = `🐅 *Booking Confirmed! - ${appName}* 🎉\n\nDear ${name},\n\nYour safari tour booking has been confirmed!\n\n📋 *Booking Summary:*\n• Booking ID: *#${bookingId}*\n• Tour Package: *${packageName}*\n• Safari Date: *${travelDate}*\n• Travelers: *${travelers} Person(s)*\n• Pickup Hub: *${pickupLocation}*\n• Total Paid: *₹${totalAmount.toLocaleString('en-IN')}*\n\n🌿 Our safari team is preparing everything for your arrival. We are excited to guide you on this incredible wildlife experience!\n\n💬 Need assistance? Simply reply directly to this WhatsApp chat.\n_Safe travels & Happy Exploring with ${appName}!_`;
+    const cleanPhone = normalizePhoneNumber(toPhoneNumber);
+    if (!cleanPhone) {
+        return { success: false, error: 'Recipient phone number is invalid' };
+    }
 
-    return await sendWhatsAppCloudMessage(toPhoneNumber, textMessage);
+    // 1. Attempt delivery via Meta-approved CRM template 'confirm_booking' (Template ID 8)
+    // Parameters: {{1}} Name, {{2}} Invoice No, {{3}} Package Name, {{4}} Travel Date, {{5}} Guests, {{6}} Advance Paid, {{7}} Balance Due
+    console.log(`[WhatsApp Booking Confirmation] Dispatching Meta template "confirm_booking" to +${cleanPhone} for Invoice ${invoiceNo}`);
+    let sendResult = await sendWhatsAppTemplateMessage(cleanPhone, 'confirm_booking', [
+        name,
+        invoiceNo,
+        packageName,
+        travelDate,
+        guestsText,
+        advancePaid.toLocaleString('en-IN'),
+        dueAmount.toLocaleString('en-IN')
+    ]);
+
+    // 2. If template delivery failed or was simulated, fall back to CRM-formatted message via Cloud API
+    if (!sendResult?.success) {
+        console.warn(`[WhatsApp Booking Confirmation Warning] Template confirm_booking notice: ${sendResult?.error || 'N/A'}. Delivering via Cloud message fallback...`);
+        const siteDomain = String(bookingData.platform || '').includes('sundarban') ? 'sundarbandeltasafari.com' : 'deltasafari.in';
+        const crmTemplateText = `Dear ${name}, 👋\n\nGreetings from Delta Safari!\n\nYour advance payment has been received successfully, and your booking is CONFIRMED. 🎉\n\n📄 Invoice No: ${invoiceNo}\n🏝️ Package: ${packageName}\n🗓️ Travel Date: ${travelDate}\n👥 Guests: ${guestsText}\n\n💰 Payment Summary:\n• Advance Paid: ₹${advancePaid.toLocaleString('en-IN')}\n• Balance Due on Tour: ₹${dueAmount.toLocaleString('en-IN')}\n\n✅ Status: CONFIRMED\n\nThank you for choosing Delta Safari! You will receive detailed travel instructions and your assigned tour manager details prior to departure.\n\n🌐 Website: ${siteDomain}\n📞 Support: +91 7029533240`;
+        sendResult = await sendWhatsAppCloudMessage(cleanPhone, crmTemplateText);
+    }
+
+    return sendResult;
 };
 
 /**

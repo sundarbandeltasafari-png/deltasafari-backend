@@ -8,6 +8,7 @@ const {
     createSundarbanRazorpayOrder,
     verifySundarbanRazorpayPayment,
     createSundarbanBooking,
+    sendSundarbanBookingNotification,
     getSundarbanGuide,
     getSundarbanGallery,
     getSundarbanAbout,
@@ -61,5 +62,6 @@ router.post('/verify-payment', verifySundarbanRazorpayPayment);
 router.post('/verify-razorpay-payment', verifySundarbanRazorpayPayment);
 router.post('/create-booking', createSundarbanBooking);
 router.post('/booking-inquiry', createSundarbanBooking);
+router.post('/send-booking-notification', sendSundarbanBookingNotification);
 
 module.exports = router;
