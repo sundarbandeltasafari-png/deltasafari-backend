@@ -48,17 +48,21 @@ const updateSundarbanSettings = asyncHandler(async (req, res) => {
                 'site_title', 'tagline', 'phone_1', 'phone_2', 'whatsapp_number', 'email', 'address',
                 'hero_badge', 'hero_title', 'hero_subtitle', 'about_title', 'about_description',
                 'about_experience_years', 'about_happy_travelers', 'facebook_url', 'instagram_url',
-                'youtube_url', 'tripadvisor_url', 'meta_title', 'meta_description', 'meta_keywords',
+                'youtube_url', 'tripadvisor_url', 'google_business_profile_url', 'meta_title', 'meta_description', 'meta_keywords',
                 'about_mission', 'about_vision', 'about_pillars', 'kolkata_office_address',
                 'godkhali_office_address', 'support_hours', 'emergency_contact', 'map_embed_url',
-                'guide_data', 'header_logo', 'footer_logo', 'mobile_logo', 'favicon', 'apple_touch_icon',
+                'guide_data', 'seo_price_ranges', 'header_logo', 'footer_logo', 'mobile_logo', 'favicon', 'apple_touch_icon',
                 'google_client_id', 'google_client_secret', 'enable_google_login'
             ];
 
             const payload = {};
             allowedCols.forEach(col => {
                 if (data[col] !== undefined) {
-                    payload[col] = data[col];
+                    if (col === 'seo_price_ranges' && data[col] !== null && typeof data[col] === 'object') {
+                        payload[col] = JSON.stringify(data[col]);
+                    } else {
+                        payload[col] = data[col];
+                    }
                 }
             });
 
@@ -104,14 +108,15 @@ const getSundarbanPackages = asyncHandler(async (req, res) => {
             LEFT JOIN zone AS to_destination_zone ON packages_master.to_destination = to_destination_zone.id
             LEFT JOIN zone AS from_destination_zone ON packages_master.from_destination = from_destination_zone.id
             WHERE packages_master.status = 1 
-              AND packages_master.platform != 'deltasafari'
               AND (
-                  packages_master.platform = 'sundarban'
-                  OR packages_master.title LIKE '%sundarban%'
-                  OR to_destination_zone.name LIKE '%sundarban%'
+                  packages_master.platform IN ('both', 'sundarban')
+                  OR (
+                      (packages_master.platform IS NULL OR packages_master.platform = '')
+                      AND (packages_master.title LIKE '%sundarban%' OR to_destination_zone.name LIKE '%sundarban%')
+                  )
               )
             GROUP BY packages_master.id
-            ORDER BY packages_master.sort_order ASC, packages_master.id DESC
+            ORDER BY CASE WHEN packages_master.sort_order IS NULL OR packages_master.sort_order <= 0 THEN 999999 ELSE packages_master.sort_order END ASC, packages_master.id DESC
         `;
 
         connection.query(sql, (err, rows) => {
@@ -390,7 +395,7 @@ const sendSundarbanBookingNotification = asyncHandler(async (req, res) => {
 
     try {
         const { getBookingByIdModel, updateBookingModel } = require('../model/service/packageModel');
-        const { sendPaidBookingInvoiceDualEmail } = require('../helper/serviceHelper');
+        const { sendPaidBookingInvoiceDualEmail, sendQueryBookingDualEmail } = require('../helper/serviceHelper');
         const { sendWhatsAppBookingConfirmation } = require('../helper/whatsappHelper');
         const { getInvoiceConfigModel } = require('../model/admin/invoiceModel');
 
@@ -402,6 +407,24 @@ const sendSundarbanBookingNotification = asyncHandler(async (req, res) => {
         if (req.body?.domain) booking.domain = req.body.domain;
         if (req.body?.site_url) booking.site_url = req.body.site_url;
         if (req.body?.platform) booking.platform = req.body.platform;
+
+        // Idempotent backup sync: only enquiry / non-Razorpay bookings should appear in Lead Follow-up as Hot lead
+        try {
+            const bType = String(booking.booking_type || '').toUpperCase();
+            const pMethod = String(booking.payment_method || '').toUpperCase();
+            const isRazorpay = bType === 'DIRECT_RAZORPAY' || pMethod === 'RAZORPAY' || Boolean(booking.razorpay_order_id) || Boolean(booking.razorpay_payment_id);
+            if (!isRazorpay) {
+                const { syncBookingToHotLeadFollowupModel } = require('../model/admin/crmFollowupModel');
+                await syncBookingToHotLeadFollowupModel({
+                    ...booking,
+                    booking_id: booking.bookings_id || booking.id,
+                    platform: booking.platform || 'sundarban-deltasafari',
+                    stage: 'created'
+                });
+            }
+        } catch (syncErr) {
+            console.error('[sendSundarbanBookingNotification Hot Lead Sync Error]:', syncErr);
+        }
 
         const config = await getInvoiceConfigModel();
 
@@ -499,10 +522,16 @@ const sendSundarbanBookingNotification = asyncHandler(async (req, res) => {
         let emailSent = false;
         let whatsappSent = false;
 
+        const isPaid = (booking.payment_status === 'PAID' || Number(booking.payment_status) === 1);
+
         // If user logged in through Email (or email provided):
         if (userChannel === 'email' || (!userChannel && customerEmail)) {
             if (customerEmail) {
-                sendPaidBookingInvoiceDualEmail(customerEmail, customerName, booking);
+                if (isPaid) {
+                    sendPaidBookingInvoiceDualEmail(customerEmail, customerName, booking);
+                } else {
+                    sendQueryBookingDualEmail(customerEmail, customerName, booking);
+                }
                 emailSent = true;
             }
         }
@@ -517,7 +546,11 @@ const sendSundarbanBookingNotification = asyncHandler(async (req, res) => {
 
         // If neither was matched specifically (e.g. user had both or channel wasn't set), notify both available channels
         if (!emailSent && customerEmail) {
-            sendPaidBookingInvoiceDualEmail(customerEmail, customerName, booking);
+            if (isPaid) {
+                sendPaidBookingInvoiceDualEmail(customerEmail, customerName, booking);
+            } else {
+                sendQueryBookingDualEmail(customerEmail, customerName, booking);
+            }
             emailSent = true;
         }
         if (!whatsappSent && customerPhone) {
@@ -724,21 +757,33 @@ const deleteSundarbanFaq = asyncHandler(async (req, res) => {
  * 14. Contact Controllers
  */
 const getSundarbanContact = asyncHandler(async (req, res) => {
-    connection.query("SELECT phone_1, phone_2, whatsapp_number, email, address, kolkata_office_address, godkhali_office_address, support_hours, emergency_contact, map_embed_url, facebook_url, instagram_url, youtube_url, tripadvisor_url FROM sundarban_settings LIMIT 1", (err, rows) => {
+    connection.query("SELECT phone_1, phone_2, whatsapp_number, email, address, kolkata_office_address, godkhali_office_address, support_hours, emergency_contact, map_embed_url, facebook_url, instagram_url, youtube_url, tripadvisor_url, google_business_profile_url FROM sundarban_settings ORDER BY id ASC LIMIT 1", (err, rows) => {
         if (err) return res.status(500).json({ status: false, msg: err.message });
         return res.status(200).json({ status: true, contact: rows && rows.length > 0 ? rows[0] : {} });
     });
 });
 
 const updateSundarbanContact = asyncHandler(async (req, res) => {
-    const allowed = ['phone_1', 'phone_2', 'whatsapp_number', 'email', 'address', 'kolkata_office_address', 'godkhali_office_address', 'support_hours', 'emergency_contact', 'map_embed_url', 'facebook_url', 'instagram_url', 'youtube_url', 'tripadvisor_url'];
+    const allowed = ['phone_1', 'phone_2', 'whatsapp_number', 'email', 'address', 'kolkata_office_address', 'godkhali_office_address', 'support_hours', 'emergency_contact', 'map_embed_url', 'facebook_url', 'instagram_url', 'youtube_url', 'tripadvisor_url', 'google_business_profile_url'];
     const payload = {};
     allowed.forEach(k => {
-        if (req.body[k] !== undefined) payload[k] = req.body[k];
+        if (req.body[k] !== undefined) {
+            payload[k] = typeof req.body[k] === 'string' ? req.body[k].trim() : req.body[k];
+        }
     });
-    connection.query("UPDATE sundarban_settings SET ? WHERE id = (SELECT id FROM (SELECT id FROM sundarban_settings LIMIT 1) as t)", [payload], (err) => {
-        if (err) return res.status(500).json({ status: false, msg: err.message });
-        return res.status(200).json({ status: true, msg: "Sundarban contact information updated successfully!" });
+    connection.query("SELECT id FROM sundarban_settings ORDER BY id ASC LIMIT 1", (sErr, rows) => {
+        if (sErr) return res.status(500).json({ status: false, msg: sErr.message });
+        if (rows && rows.length > 0) {
+            connection.query("UPDATE sundarban_settings SET ? WHERE id = ?", [payload, rows[0].id], (err) => {
+                if (err) return res.status(500).json({ status: false, msg: err.message });
+                return res.status(200).json({ status: true, msg: "Sundarban contact information updated successfully!" });
+            });
+        } else {
+            connection.query("INSERT INTO sundarban_settings SET ?", [payload], (err) => {
+                if (err) return res.status(500).json({ status: false, msg: err.message });
+                return res.status(200).json({ status: true, msg: "Sundarban contact information saved successfully!" });
+            });
+        }
     });
 });
 

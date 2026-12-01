@@ -21,9 +21,20 @@ function getAllPackageTypesModel(condition) {
 
 
 function getHomePackagesModel(condition, type = true) {
-    const customcondition = condition ? (type ? "WHERE " : ' ') + Object.entries(condition)
-        .map(([key, value]) => value == '' && value != 0 ? `packages_master.${key} IS NULL` : `packages_master.${key} = '${value}'`) // custom "=>" separator
-        .join(" AND ") : '';
+    const condParts = [];
+    if (condition) {
+        Object.entries(condition).forEach(([key, value]) => {
+            if (value == '' && value != 0) {
+                condParts.push(`packages_master.${key} IS NULL`);
+            } else {
+                condParts.push(`packages_master.${key} = '${value}'`);
+            }
+        });
+    }
+    condParts.push(`packages_master.status = 1`);
+    condParts.push(`(packages_master.platform IS NULL OR packages_master.platform != 'sundarban')`);
+    const whereClause = `WHERE ${condParts.join(' AND ')}`;
+
     return new Promise((resolve, reject) => {
         connection.query(`SELECT packages_master.*, package_assets.path, package_assets.type as asset_type, 
                           package_types.name as package_type_name, 
@@ -32,11 +43,15 @@ function getHomePackagesModel(condition, type = true) {
                           from_destination_zone.name as from_destination_name,
                           from_destination_zone.slug as from_destination_slug 
                    FROM packages_master 
-                   LEFT JOIN package_assets ON packages_master.id = package_assets.package_id 
+                   LEFT JOIN package_assets ON packages_master.id = package_assets.package_id AND (package_assets.type = 1 OR package_assets.type IS NULL)
                    LEFT JOIN package_types ON packages_master.package_type = package_types.id 
                    LEFT JOIN cities ON packages_master.city = cities.id 
                    LEFT JOIN zone AS to_destination_zone ON packages_master.to_destination = to_destination_zone.id 
-                   LEFT JOIN zone AS from_destination_zone ON packages_master.from_destination = from_destination_zone.id ${customcondition} AND package_assets.type = 1 GROUP BY package_assets.package_id LIMIT 8`, (err, rows) => {
+                   LEFT JOIN zone AS from_destination_zone ON packages_master.from_destination = from_destination_zone.id
+                   ${whereClause}
+                   GROUP BY packages_master.id
+                   ORDER BY CASE WHEN packages_master.sort_order IS NULL OR packages_master.sort_order <= 0 THEN 999999 ELSE packages_master.sort_order END ASC, packages_master.id DESC
+                   LIMIT 20`, (err, rows) => {
             if (err) {
                 reject(new Error("Something went worng in database!" + err?.message));
             }
@@ -101,12 +116,12 @@ function getParticularPackageModel(condition) {
     const customCondition = buildCondition(condition);
     return new Promise((resolve, reject) => {
         connection.query(`SELECT packages_master.*, package_assets.path, package_assets.type as asset_type, package_types.name as package_type_name, to_destination_zone.name as to_destination_name, from_destination_zone.name as from_destination_name FROM packages_master 
-            LEFT JOIN package_assets ON packages_master.id = package_assets.package_id 
+            LEFT JOIN package_assets ON packages_master.id = package_assets.package_id AND (package_assets.type = 1 OR package_assets.type IS NULL)
             LEFT JOIN package_types ON packages_master.package_type  = package_types.id 
             LEFT JOIN zone AS to_destination_zone  ON packages_master.to_destination = to_destination_zone.id 
             LEFT JOIN zone AS from_destination_zone  ON packages_master.from_destination = from_destination_zone.id 
             ${customCondition}
-            GROUP BY package_assets.package_id ORDER BY packages_master.id DESC`, (err, rows) => {
+            GROUP BY packages_master.id ORDER BY packages_master.id DESC`, (err, rows) => {
             if (err) {
                 reject(new Error("Something went worng in database!" + err?.message));
             }
@@ -266,13 +281,16 @@ function getFilteredPackagesModel(filters, limit = 5) {
                           from_destination_zone.name as from_destination_name, 
                           from_destination_zone.slug as from_destination_slug 
                    FROM packages_master 
-                   LEFT JOIN package_assets ON packages_master.id = package_assets.package_id 
+                   LEFT JOIN package_assets ON packages_master.id = package_assets.package_id AND (package_assets.type = 1 OR package_assets.type IS NULL)
                    LEFT JOIN package_types ON packages_master.package_type = package_types.id 
                    LEFT JOIN cities ON packages_master.city = cities.id 
                    LEFT JOIN zone AS to_destination_zone ON packages_master.to_destination = to_destination_zone.id 
                    LEFT JOIN zone AS from_destination_zone ON packages_master.from_destination = from_destination_zone.id`;
         
-        const conditions = [];
+        const conditions = [
+            `packages_master.status = 1`,
+            `(packages_master.platform IS NULL OR packages_master.platform != 'sundarban')`
+        ];
         const values = [];
         
         if (filters.destination) {
@@ -330,7 +348,7 @@ function getFilteredPackagesModel(filters, limit = 5) {
             sql += ` WHERE ` + conditions.join(' AND ');
         }
         
-        sql += ` GROUP BY packages_master.id ORDER BY packages_master.id DESC`;
+        sql += ` GROUP BY packages_master.id ORDER BY CASE WHEN packages_master.sort_order IS NULL OR packages_master.sort_order <= 0 THEN 999999 ELSE packages_master.sort_order END ASC, packages_master.id DESC`;
         
         connection.query(sql, values, (err, rows) => {
             if (err) {
@@ -377,14 +395,16 @@ function searchAllModel(searchTerm) {
                                from_destination_zone.name as from_destination_name,
                                'package' AS type 
                         FROM packages_master 
-                        LEFT JOIN package_assets ON packages_master.id = package_assets.package_id 
+                        LEFT JOIN package_assets ON packages_master.id = package_assets.package_id AND (package_assets.type = 1 OR package_assets.type IS NULL)
                         LEFT JOIN package_types ON packages_master.package_type = package_types.id 
                         LEFT JOIN cities ON packages_master.city = cities.id 
                         LEFT JOIN zone AS to_destination_zone ON packages_master.to_destination = to_destination_zone.id 
                         LEFT JOIN zone AS from_destination_zone ON packages_master.from_destination = from_destination_zone.id 
-                        WHERE packages_master.title LIKE ? OR packages_master.slug LIKE ? OR cities.name LIKE ? OR to_destination_zone.name LIKE ?
+                        WHERE packages_master.status = 1
+                          AND (packages_master.platform IS NULL OR packages_master.platform != 'sundarban')
+                          AND (packages_master.title LIKE ? OR packages_master.slug LIKE ? OR cities.name LIKE ? OR to_destination_zone.name LIKE ?)
                         GROUP BY packages_master.id 
-                        ORDER BY packages_master.id DESC`;
+                        ORDER BY CASE WHEN packages_master.sort_order IS NULL OR packages_master.sort_order <= 0 THEN 999999 ELSE packages_master.sort_order END ASC, packages_master.id DESC`;
             connection.query(sql, [searchPattern, searchPattern, searchPattern, searchPattern], (err, rows) => {
                 if (err) return rej(err);
                 const results = rows ? JSON.parse(JSON.stringify(rows)).map(item => ({ ...item, type: 'package' })) : [];
@@ -404,8 +424,8 @@ function searchAllModel(searchTerm) {
 }
 
 
-function getDiscountedPackagesModel(limit = 6) {
-    const parsedLimit = Number(limit) || 6;
+function getDiscountedPackagesModel(limit = 24) {
+    const parsedLimit = Number(limit) || 24;
     return new Promise((resolve, reject) => {
         const sql = `SELECT packages_master.*, package_assets.path, package_assets.type as asset_type, 
                            package_types.name as package_type_name, 
@@ -414,21 +434,23 @@ function getDiscountedPackagesModel(limit = 6) {
                            from_destination_zone.name as from_destination_name, 
                            from_destination_zone.slug as from_destination_slug,
                            CASE 
-                               WHEN packages_master.discount IS NOT NULL AND packages_master.discount > 0 THEN packages_master.discount
-                               WHEN packages_master.base_price IS NOT NULL AND packages_master.base_price > packages_master.actual_price 
+                               WHEN packages_master.base_price IS NOT NULL AND packages_master.base_price > packages_master.actual_price AND packages_master.base_price > 0
                                    THEN ROUND(((packages_master.base_price - packages_master.actual_price) / packages_master.base_price) * 100)
-                               ELSE 20
+                               WHEN packages_master.discount_type = 'percentage' AND packages_master.discount IS NOT NULL AND packages_master.discount > 0
+                                   THEN ROUND(packages_master.discount)
+                               ELSE 0
                            END AS discount_percent
                     FROM packages_master 
-                    LEFT JOIN package_assets ON packages_master.id = package_assets.package_id 
+                    LEFT JOIN package_assets ON packages_master.id = package_assets.package_id AND (package_assets.type = 1 OR package_assets.type IS NULL)
                     LEFT JOIN package_types ON packages_master.package_type = package_types.id 
                     LEFT JOIN cities ON packages_master.city = cities.id 
                     LEFT JOIN zone AS to_destination_zone ON packages_master.to_destination = to_destination_zone.id 
                     LEFT JOIN zone AS from_destination_zone ON packages_master.from_destination = from_destination_zone.id 
-                    WHERE (package_assets.type = 1 OR package_assets.type IS NULL) 
+                    WHERE packages_master.status = 1
+                      AND (packages_master.platform IS NULL OR packages_master.platform != 'sundarban')
                       AND packages_master.actual_price IS NOT NULL AND packages_master.actual_price > 0
                     GROUP BY packages_master.id 
-                    ORDER BY discount_percent DESC, packages_master.id DESC 
+                    ORDER BY CASE WHEN packages_master.sort_order IS NULL OR packages_master.sort_order <= 0 THEN 999999 ELSE packages_master.sort_order END ASC, packages_master.id DESC 
                     LIMIT ${parsedLimit}`;
 
         connection.query(sql, (err, rows) => {

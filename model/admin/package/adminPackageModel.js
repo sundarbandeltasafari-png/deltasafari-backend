@@ -38,12 +38,12 @@ function setPackageModel(details, condition) {
 function getAllPackageModel() {
     return new Promise((resolve, reject) => {
         connection.query(`SELECT packages_master.*, TRIM(packages_master.title) as title, TRIM(packages_master.title) as name, package_assets.path, package_assets.type as asset_type, package_types.name as package_type_name, to_destination_zone.name as to_destination_name, from_destination_zone.name as from_destination_name, cities.name as city_name FROM packages_master 
-            LEFT JOIN package_assets ON packages_master.id = package_assets.package_id 
+            LEFT JOIN package_assets ON packages_master.id = package_assets.package_id AND (package_assets.type = 1 OR package_assets.type IS NULL)
             LEFT JOIN package_types ON packages_master.package_type  = package_types.id 
             LEFT JOIN cities ON packages_master.city = cities.id
             LEFT JOIN zone AS to_destination_zone  ON packages_master.to_destination = to_destination_zone.id 
             LEFT JOIN zone AS from_destination_zone  ON packages_master.from_destination = from_destination_zone.id 
-            GROUP BY package_assets.package_id ORDER BY packages_master.id DESC`, (err, rows) => {
+            GROUP BY packages_master.id ORDER BY CASE WHEN packages_master.sort_order IS NULL OR packages_master.sort_order <= 0 THEN 999999 ELSE packages_master.sort_order END ASC, packages_master.id DESC`, (err, rows) => {
             if (err) {
                 reject(new Error("Something went worng in database!" + err?.message));
             }
@@ -61,13 +61,13 @@ function getParticularPackageModel(condition) {
     const customCondition = buildCondition(condition);
     return new Promise((resolve, reject) => {
         connection.query(`SELECT packages_master.*, TRIM(packages_master.title) as title, TRIM(packages_master.title) as name, package_assets.path, package_assets.type as asset_type, package_types.name as package_type_name, to_destination_zone.name as to_destination_name, from_destination_zone.name as from_destination_name, cities.name as city_name FROM packages_master 
-            LEFT JOIN package_assets ON packages_master.id = package_assets.package_id 
+            LEFT JOIN package_assets ON packages_master.id = package_assets.package_id AND (package_assets.type = 1 OR package_assets.type IS NULL)
             LEFT JOIN package_types ON packages_master.package_type  = package_types.id 
             LEFT JOIN cities ON packages_master.city = cities.id
             LEFT JOIN zone AS to_destination_zone  ON packages_master.to_destination = to_destination_zone.id 
             LEFT JOIN zone AS from_destination_zone  ON packages_master.from_destination = from_destination_zone.id 
             ${customCondition}
-            GROUP BY package_assets.package_id ORDER BY packages_master.id DESC`, (err, rows) => {
+            GROUP BY packages_master.id ORDER BY CASE WHEN packages_master.sort_order IS NULL OR packages_master.sort_order <= 0 THEN 999999 ELSE packages_master.sort_order END ASC, packages_master.id DESC`, (err, rows) => {
             if (err) {
                 reject(new Error("Something went worng in database!" + err?.message));
             }

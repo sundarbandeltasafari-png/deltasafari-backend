@@ -3,6 +3,23 @@ const router = express.Router();
 const { adminAuthMiddleWare } = require('../../middleware/middleware');
 const { createUploader } = require('../../helper/uploadHelper');
 const sundarbanUploader = createUploader('image', 'sundarban');
+const blogUploader = createUploader('image', 'posts');
+const blogUploadFields = blogUploader.fields([
+    { name: 'featured_image', maxCount: 1 },
+    { name: 'og_image', maxCount: 1 }
+]);
+
+const {
+    getSundarbanBlogs,
+    getSundarbanBlogCategories,
+    getSundarbanBlogById,
+    createSundarbanBlog,
+    updateSundarbanBlog,
+    toggleSundarbanBlogStatus,
+    deleteSundarbanBlog,
+    uploadSundarbanBlogImage,
+    getSundarbanBlogMedia
+} = require('../../controller/sundarbanBlogController');
 
 const {
     getSundarbanSettings,
@@ -104,6 +121,19 @@ router.get('/bookings', adminAuthMiddleWare, getSundarbanBookings);
 
 // Sundarban Packages
 router.get('/packages', adminAuthMiddleWare, getSundarbanPackages);
+
+// Sundarban Blogs (CRUD + SEO Meta + Image Management)
+router.get('/blogs/categories', adminAuthMiddleWare, getSundarbanBlogCategories);
+router.get('/blogs/media', adminAuthMiddleWare, getSundarbanBlogMedia);
+router.post('/blogs/upload-image', adminAuthMiddleWare, blogUploader.single('image'), uploadSundarbanBlogImage);
+router.get('/blogs', adminAuthMiddleWare, getSundarbanBlogs);
+router.get('/blogs/:id', adminAuthMiddleWare, getSundarbanBlogById);
+router.post('/blogs', adminAuthMiddleWare, blogUploadFields, createSundarbanBlog);
+router.post('/blogs/:id', adminAuthMiddleWare, blogUploadFields, updateSundarbanBlog);
+router.put('/blogs/:id', adminAuthMiddleWare, blogUploadFields, updateSundarbanBlog);
+router.patch('/blogs/:id/status', adminAuthMiddleWare, toggleSundarbanBlogStatus);
+router.post('/blogs/:id/status', adminAuthMiddleWare, toggleSundarbanBlogStatus);
+router.delete('/blogs/:id', adminAuthMiddleWare, deleteSundarbanBlog);
 
 // Sundarban Stats
 router.get('/stats', adminAuthMiddleWare, getSundarbanStats);

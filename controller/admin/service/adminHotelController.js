@@ -26,8 +26,12 @@ const parseSafeJSON = (data, defaultVal = []) => {
 };
 
 const normalizeImagePath = (img) => {
-    if (!img) return null;
-    return img.replace(/\\/g, '/');
+    if (!img || typeof img !== 'string') return null;
+    const normalized = img.trim().replace(/\\/g, '/');
+    if (normalized.startsWith('/uploads/')) {
+        return normalized.replace(/^\/+/, '');
+    }
+    return normalized;
 };
 
 const getAllHotels = asyncHandler(async (req, res, next) => {
@@ -131,12 +135,16 @@ const createHotel = asyncHandler(async (req, res, next) => {
 
         let mainImagePath = null;
         if (req.files && req.files['main_image'] && req.files['main_image'].length > 0) {
-            mainImagePath = req.files['main_image'][0].path;
+            mainImagePath = normalizeImagePath(req.files['main_image'][0].path);
         }
 
         let galleryImages = [];
         if (req.files && req.files['images[]'] && req.files['images[]'].length > 0) {
-            galleryImages = req.files['images[]'].map(f => f.path);
+            galleryImages = req.files['images[]'].map(f => normalizeImagePath(f.path)).filter(Boolean);
+        }
+
+        if (!mainImagePath && galleryImages.length > 0) {
+            mainImagePath = galleryImages[0];
         }
 
         let amenities = [];
@@ -257,28 +265,42 @@ const updateHotel = asyncHandler(async (req, res, next) => {
             });
         }
 
-        let mainImagePath = existingHotel.main_image;
+        let mainImagePath = normalizeImagePath(existingHotel.main_image);
+        const shouldRemoveMain = body?.remove_main_image === '1' || body?.remove_main_image === 'true' || body?.remove_main_image === true;
+
         if (req.files && req.files['main_image'] && req.files['main_image'].length > 0) {
-            mainImagePath = req.files['main_image'][0].path;
-            if (existingHotel.main_image) {
-                deleteFile(existingHotel.main_image);
+            mainImagePath = normalizeImagePath(req.files['main_image'][0].path);
+            if (existingHotel.main_image && normalizeImagePath(existingHotel.main_image).startsWith('uploads/')) {
+                deleteFile(normalizeImagePath(existingHotel.main_image));
             }
+        } else if (shouldRemoveMain) {
+            if (existingHotel.main_image && normalizeImagePath(existingHotel.main_image).startsWith('uploads/')) {
+                deleteFile(normalizeImagePath(existingHotel.main_image));
+            }
+            mainImagePath = null;
         }
 
-        let currentGallery = parseSafeJSON(existingHotel.images, []);
+        let currentGallery = parseSafeJSON(existingHotel.images, []).map(normalizeImagePath).filter(Boolean);
         // Handle delete gallery images
         if (body?.delImages) {
-            const delList = parseSafeJSON(body.delImages, []);
+            const delList = parseSafeJSON(body.delImages, []).map(normalizeImagePath).filter(Boolean);
             delList.forEach(img => {
-                deleteFile(img);
-                currentGallery = currentGallery.filter(item => item !== img);
+                if (img.startsWith('uploads/')) {
+                    deleteFile(img);
+                }
+                currentGallery = currentGallery.filter(item => normalizeImagePath(item) !== img);
             });
         }
 
         // Add newly uploaded gallery images
         if (req.files && req.files['images[]'] && req.files['images[]'].length > 0) {
-            const newImages = req.files['images[]'].map(f => f.path);
+            const newImages = req.files['images[]'].map(f => normalizeImagePath(f.path)).filter(Boolean);
             currentGallery = [...currentGallery, ...newImages];
+        }
+
+        // If main image was cleared and gallery images exist, promote first gallery image
+        if (!mainImagePath && currentGallery.length > 0) {
+            mainImagePath = currentGallery[0];
         }
 
         let amenities = parseSafeJSON(existingHotel.amenities, []);

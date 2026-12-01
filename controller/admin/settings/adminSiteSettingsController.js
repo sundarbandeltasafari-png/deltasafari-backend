@@ -32,6 +32,7 @@ const setSiteSettings = asyncHandler(async (req, res, next) => {
             twitter_description: data?.twitter_description,
             robots_meta: data?.robots_meta,
             canonical_url: data?.canonical_url,
+            google_business_profile_url: data?.google_business_profile_url !== undefined ? String(data.google_business_profile_url).trim() : undefined,
             google_client_id: data?.google_client_id !== undefined ? data.google_client_id : undefined,
             google_client_secret: data?.google_client_secret !== undefined ? data.google_client_secret : undefined,
             google_auth_token: data?.google_auth_token !== undefined ? data.google_auth_token : undefined,

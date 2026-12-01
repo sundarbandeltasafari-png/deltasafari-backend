@@ -184,10 +184,12 @@ function getWhatsAppContactsList({ search = '', limit = 50, offset = 0, requesti
             }
         }
 
-        // 2. Lead Source filter (custom vs whatsapp lead)
+        // 2. Lead Source filter (custom vs facebook vs whatsapp lead)
         if (leadSourceFilter) {
             if (leadSourceFilter === 'custom') {
                 conditions.push(`c.lead_source = 'custom'`);
+            } else if (leadSourceFilter === 'facebook') {
+                conditions.push(`c.lead_source = 'facebook'`);
             } else if (leadSourceFilter === 'whatsapp') {
                 conditions.push(`(c.lead_source = 'whatsapp' OR c.lead_source IS NULL)`);
             }
@@ -361,6 +363,7 @@ function getWhatsAppCRMStats(requestingUser = null) {
                 (SELECT COUNT(*) FROM whatsapp_contacts ${contactCondition}) AS total_contacts,
                 (SELECT COUNT(*) FROM whatsapp_contacts ${contactCondition ? `${contactCondition} AND (lead_source = 'whatsapp' OR lead_source IS NULL)` : "WHERE (lead_source = 'whatsapp' OR lead_source IS NULL)"}) AS total_whatsapp_leads,
                 (SELECT COUNT(*) FROM whatsapp_contacts ${contactCondition ? `${contactCondition} AND lead_source = 'custom'` : "WHERE lead_source = 'custom'"}) AS total_custom_leads,
+                (SELECT COUNT(*) FROM whatsapp_contacts ${contactCondition ? `${contactCondition} AND lead_source = 'facebook'` : "WHERE lead_source = 'facebook'"}) AS total_facebook_leads,
                 (SELECT COUNT(*) FROM whatsapp_messages ${messageCondition}) AS total_messages,
                 (SELECT COUNT(*) FROM whatsapp_messages ${isSuperAdmin ? "WHERE sender_type = 'customer'" : `${messageCondition} AND whatsapp_messages.sender_type = 'customer'`}) AS total_inbound,
                 (SELECT COUNT(*) FROM whatsapp_messages ${isSuperAdmin ? "WHERE sender_type = 'business'" : `${messageCondition} AND whatsapp_messages.sender_type = 'business'`}) AS total_outbound,

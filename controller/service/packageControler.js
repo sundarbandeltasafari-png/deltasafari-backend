@@ -23,6 +23,7 @@ const { urlDecode } = require('../../helper/urlHelper');
 const { getAllPackageAssetsModel } = require('../../model/admin/package/adminPackageModel');
 const { getPackageReferenceHotelsModel } = require('../../model/admin/service/adminHotelModel');
 const { sendPaidBookingInvoiceDualEmail, sendAdminBookingInquiryEmail } = require('../../helper/serviceHelper');
+const { syncBookingToHotLeadFollowupModel } = require('../../model/admin/crmFollowupModel');
 
 const razorpay = new Razorpay({
     key_id: process.env.RAZORPAY_KEY_ID || 'rzp_test_RQWjJm9q5lEiA8',
@@ -538,6 +539,18 @@ const createBookings = asyncHandler(async (req, res) => {
         // If user submitted booking form -> Booking details email should come to ADMIN ONLY
         sendAdminBookingInquiryEmail(fullBooking);
 
+        // Automatically add booking to CRM Lead Follow-up panel as a Hot lead (as well as Reservation)
+        await syncBookingToHotLeadFollowupModel({
+            ...fullBooking,
+            booking_id: bookingId,
+            adults: req.body?.adults ?? req.body?.adults_count,
+            children: req.body?.children ?? req.body?.children_count,
+            infants: req.body?.infants ?? req.body?.infants_count,
+            stage: 'created'
+        }).catch((syncErr) => {
+            console.error('[createBookings Hot Lead Sync Error]:', syncErr);
+        });
+
         return res.status(200).json({
             status: true,
             msg: 'Booking request registered successfully! Our travel team will contact you shortly.',
@@ -605,7 +618,7 @@ const searchAll = asyncHandler(async (req, res, next) => {
 
 const getDiscountedPackages = asyncHandler(async (req, res, next) => {
     try {
-        const limit = req.query?.limit || req.body?.limit || 6;
+        const limit = req.query?.limit || req.body?.limit || 24;
         const packages = await getDiscountedPackagesModel(limit);
         return res.status(200).json({ status: true, msg: 'Discounted packages fetched successfully.', packages: packages });
     } catch (error) {

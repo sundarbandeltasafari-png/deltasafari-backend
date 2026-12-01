@@ -431,7 +431,7 @@ const createAgentBooking = asyncHandler(async (req, res) => {
 
         // Fetch package to calculate pricing & agent commission
         const pkgRows = await new Promise((resolve, reject) => {
-            connection.query('SELECT id, title, base_price, discount, discount_type, actual_price, agent_discount, agent_actual_price FROM packages_master WHERE id = ?', [package_id], (err, rows) => {
+            connection.query('SELECT id, title, duration_days, duration_nights, base_price, discount, discount_type, actual_price, agent_discount, agent_actual_price FROM packages_master WHERE id = ?', [package_id], (err, rows) => {
                 if (err) return reject(err);
                 resolve(rows || []);
             });
@@ -476,6 +476,23 @@ const createAgentBooking = asyncHandler(async (req, res) => {
                 resolve(rows);
             });
         });
+
+        // Automatically sync B2B Agent Booking to CRM Lead Follow-up panel as a Hot lead
+        try {
+            const { syncBookingToHotLeadFollowupModel } = require('../../model/admin/crmFollowupModel');
+            await syncBookingToHotLeadFollowupModel({
+                ...bookingPayload,
+                booking_id: result.insertId,
+                package_title: pkg.title,
+                duration_days: pkg.duration_days,
+                duration_nights: pkg.duration_nights,
+                booking_type: 'B2B_AGENT_BOOKING',
+                platform: req.body?.platform || 'deltasafari',
+                stage: 'created'
+            });
+        } catch (syncErr) {
+            console.error('[createAgentBooking Hot Lead Sync Error]:', syncErr);
+        }
 
         return res.status(200).json({
             status: true,
@@ -530,6 +547,14 @@ async function processReferralCommission(bookingId, customerUserId, packageId) {
     try {
         if (!customerUserId || !packageId || !bookingId) return;
 
+        // Fetch booking to inspect payment and booking status
+        const bookingRows = await new Promise((resolve) => {
+            connection.query('SELECT * FROM bookings WHERE id = ?', [bookingId], (err, rows) => {
+                resolve(rows || []);
+            });
+        });
+        const booking = bookingRows.length > 0 ? bookingRows[0] : null;
+
         // 1. Check if customer was referred by someone
         const userRows = await new Promise((resolve) => {
             connection.query('SELECT id, referred_by_id FROM user_master WHERE id = ?', [customerUserId], (err, rows) => {
@@ -542,14 +567,24 @@ async function processReferralCommission(bookingId, customerUserId, packageId) {
         }
 
         const referrerId = userRows[0].referred_by_id;
+        if (Number(referrerId) === Number(customerUserId)) return;
 
         // Prevent duplicate commission for the same booking
         const existingTx = await new Promise((resolve) => {
-            connection.query('SELECT id FROM referral_transactions WHERE booking_id = ? AND referrer_id = ? LIMIT 1', [bookingId, referrerId], (err, rows) => {
+            connection.query('SELECT id, status FROM referral_transactions WHERE booking_id = ? AND referrer_id = ? LIMIT 1', [bookingId, referrerId], (err, rows) => {
                 resolve(rows || []);
             });
         });
-        if (existingTx.length > 0) return;
+
+        const isPaid = booking && (Number(booking.payment_status) === 1 || String(booking.payment_status).toUpperCase() === 'PAID');
+        const isConfirmed = booking && Number(booking.booking_status) === 2;
+
+        if (existingTx.length > 0) {
+            if (isPaid && isConfirmed && String(existingTx[0].status).toUpperCase() === 'PENDING') {
+                return await confirmReferralCommission(bookingId);
+            }
+            return;
+        }
 
         // 2. Fetch package user_commission (fallback ₹500.00)
         const pkgRows = await new Promise((resolve) => {
@@ -564,49 +599,116 @@ async function processReferralCommission(bookingId, customerUserId, packageId) {
 
         const pkgTitle = pkgRows.length > 0 ? pkgRows[0].title : 'Tour Package';
 
-        // 3. Insert referral_transaction
-        const refPayload = {
-            referrer_id: referrerId,
-            referred_user_id: customerUserId,
-            booking_id: bookingId,
-            package_id: packageId,
-            commission_amount: userComm,
-            status: 'CREDITED'
-        };
+        if (isPaid && isConfirmed) {
+            // Insert referral_transaction as CONFIRMED
+            const refPayload = {
+                referrer_id: referrerId,
+                referred_user_id: customerUserId,
+                booking_id: bookingId,
+                package_id: packageId,
+                commission_amount: userComm,
+                status: 'CONFIRMED'
+            };
 
-        await new Promise((resolve) => {
-            connection.query('INSERT INTO referral_transactions SET ?', refPayload, (err, res) => {
-                resolve(res);
+            await new Promise((resolve) => {
+                connection.query('INSERT INTO referral_transactions SET ?', refPayload, (err, res) => {
+                    resolve(res);
+                });
             });
-        });
 
-        // 4. Update referrer's wallet balance in user_master
-        await new Promise((resolve) => {
-            connection.query('UPDATE user_master SET wallet_balance = wallet_balance + ? WHERE id = ?', [userComm, referrerId], (err, res) => {
-                resolve(res);
+            // Update referrer's wallet balance in user_master
+            await new Promise((resolve) => {
+                connection.query('UPDATE user_master SET wallet_balance = wallet_balance + ? WHERE id = ?', [userComm, referrerId], (err, res) => {
+                    resolve(res);
+                });
             });
-        });
 
-        // 5. Insert wallet_transaction for referrer
-        const walletPayload = {
-            user_id: referrerId,
-            booking_id: bookingId,
-            amount: userComm,
-            type: 'CREDIT',
-            source: 'REFERRAL_COMMISSION',
-            description: `Referral cash reward earned for friend booking "${pkgTitle}" (#${bookingId})`,
-            status: 'CREDITED'
-        };
+            // Insert wallet_transaction for referrer
+            const walletPayload = {
+                user_id: referrerId,
+                booking_id: bookingId,
+                amount: userComm,
+                type: 'CREDIT',
+                source: 'REFERRAL',
+                description: `Referral cash reward confirmed for friend booking "${pkgTitle}" (#${bookingId})`,
+                status: 'COMPLETED'
+            };
 
-        await new Promise((resolve) => {
-            connection.query('INSERT INTO wallet_transactions SET ?', walletPayload, (err, res) => {
-                resolve(res);
+            await new Promise((resolve) => {
+                connection.query('INSERT INTO wallet_transactions SET ?', walletPayload, (err, res) => {
+                    resolve(res);
+                });
             });
-        });
 
-        console.log(`[Referral Program] Credited ₹${userComm} to referrer #${referrerId} for booking #${bookingId}`);
+            console.log(`[Referral Program] Confirmed ₹${userComm} to referrer #${referrerId} for booking #${bookingId}`);
+        } else {
+            // Insert referral_transaction as PENDING (awaiting payment & completion)
+            const refPayload = {
+                referrer_id: referrerId,
+                referred_user_id: customerUserId,
+                booking_id: bookingId,
+                package_id: packageId,
+                commission_amount: userComm,
+                status: 'PENDING'
+            };
+
+            await new Promise((resolve) => {
+                connection.query('INSERT INTO referral_transactions SET ?', refPayload, (err, res) => {
+                    resolve(res);
+                });
+            });
+
+            console.log(`[Referral Program] Recorded ₹${userComm} PENDING commission for referrer #${referrerId} on booking #${bookingId}`);
+        }
     } catch (err) {
         console.error('Error processing referral commission:', err.message);
+    }
+}
+
+async function confirmReferralCommission(bookingId) {
+    try {
+        if (!bookingId) return;
+
+        const pendingTx = await new Promise((resolve) => {
+            connection.query('SELECT rt.*, p.title as package_title FROM referral_transactions rt LEFT JOIN packages_master p ON p.id = rt.package_id WHERE rt.booking_id = ? AND rt.status = "PENDING"', [bookingId], (err, rows) => {
+                resolve(rows || []);
+            });
+        });
+
+        for (const tx of pendingTx) {
+            const commAmount = Number(tx.commission_amount) || 500;
+            const referrerId = tx.referrer_id;
+            const pkgTitle = tx.package_title || 'Safari Package';
+
+            // Mark CONFIRMED
+            await new Promise((resolve) => {
+                connection.query('UPDATE referral_transactions SET status = "CONFIRMED" WHERE id = ?', [tx.id], () => resolve());
+            });
+
+            // Credit wallet
+            await new Promise((resolve) => {
+                connection.query('UPDATE user_master SET wallet_balance = wallet_balance + ? WHERE id = ?', [commAmount, referrerId], () => resolve());
+            });
+
+            // Log wallet transaction
+            const walletPayload = {
+                user_id: referrerId,
+                booking_id: bookingId,
+                amount: commAmount,
+                type: 'CREDIT',
+                source: 'REFERRAL',
+                description: `Referral cash reward confirmed for friend booking "${pkgTitle}" (#${bookingId})`,
+                status: 'COMPLETED'
+            };
+
+            await new Promise((resolve) => {
+                connection.query('INSERT INTO wallet_transactions SET ?', walletPayload, () => resolve());
+            });
+
+            console.log(`[Referral Program] Confirmed ₹${commAmount} to referrer #${referrerId} for booking #${bookingId}`);
+        }
+    } catch (err) {
+        console.error('Error in confirmReferralCommission:', err.message);
     }
 }
 
@@ -669,8 +771,14 @@ const getReferralStats = asyncHandler(async (req, res) => {
         });
 
         const totalReferredCount = referredUsers.length;
-        const totalCommissionEarned = referralTransactions.reduce((sum, t) => sum + Number(t.commission_amount || 0), 0);
-        const totalSuccessfulBookings = referralTransactions.length;
+        const pendingEarnings = referralTransactions
+            .filter(t => String(t.status).toUpperCase() === 'PENDING')
+            .reduce((sum, t) => sum + Number(t.commission_amount || 0), 0);
+        const confirmedEarnings = referralTransactions
+            .filter(t => String(t.status).toUpperCase() === 'CONFIRMED' || String(t.status).toUpperCase() === 'CREDITED')
+            .reduce((sum, t) => sum + Number(t.commission_amount || 0), 0);
+        const totalCommissionEarned = confirmedEarnings + pendingEarnings;
+        const totalSuccessfulBookings = referralTransactions.filter(t => String(t.status).toUpperCase() === 'CONFIRMED' || String(t.status).toUpperCase() === 'CREDITED').length;
 
         const baseUrl = process.env.NEXT_PUBLIC_PUBLIC_URL || 'http://localhost:3000/';
         const cleanBaseUrl = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
@@ -684,7 +792,9 @@ const getReferralStats = asyncHandler(async (req, res) => {
             stats: {
                 totalReferredCount,
                 totalSuccessfulBookings,
-                totalCommissionEarned
+                totalCommissionEarned,
+                pendingEarnings,
+                confirmedEarnings
             },
             referredUsers,
             referralTransactions
@@ -762,6 +872,7 @@ module.exports = {
     createAgentBooking,
     getAgentBookings,
     processReferralCommission,
+    confirmReferralCommission,
     getReferralStats,
     getCustomPackageEnquiries
 };

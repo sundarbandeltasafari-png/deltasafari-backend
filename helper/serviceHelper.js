@@ -7,6 +7,7 @@ const {
     buildBookingConfirmationHtml,
     buildCustomEnquiryConfirmationHtml,
     buildInvoiceEmailHtml,
+    buildQueryBookingEmailHtml,
     buildAdminBookingInquiryHtml
 } = require('./emailTemplateHelper');
 
@@ -114,6 +115,57 @@ const sendPaidBookingInvoiceDualEmail = (userEmail, userName, bookingData) => {
 };
 
 /**
+ * Sends Query Booking / Reservation received email to Customer AND Admin.
+ * Clearly states Payment Status: Unpaid / Pay on Boarding (No payment received confirmation).
+ */
+const sendQueryBookingDualEmail = (userEmail, userName, bookingData) => {
+    const bookingId = bookingData.id || bookingData.bookings_id || `BK-${Date.now().toString().slice(-6)}`;
+    const packageName = bookingData.package_title || bookingData.title || bookingData.package_name || "Delta Safari Tour Package";
+    const totalAmount = Number(bookingData.total_cost || 0);
+    const recipientName = userName || bookingData.customer_name || 'Valued Traveler';
+
+    // 1. Send Query Booking Notice to Traveler
+    if (validateEmail(userEmail)) {
+        const userSubject = `Safari Reservation Query Received #${bookingId} - ${packageName} | Delta Safari`;
+        const userHtml = buildQueryBookingEmailHtml(bookingData, recipientName, false);
+
+        mailJetConf(userEmail, recipientName, userSubject, userHtml)
+            .then(() => {
+                console.log(`[Email] Query Booking notice sent to User (${userEmail}) for Booking #${bookingId}`);
+            })
+            .catch((err) => {
+                console.error(`[Email Error] Failed to send query booking email to user (${userEmail}):`, err?.message || err);
+            });
+    }
+
+    // 2. Send Unpaid Query Notice to Admin
+    if (validateEmail(ADMIN_EMAIL)) {
+        const adminSubject = `[QUERY BOOKING - UNPAID] #${bookingId} - ${packageName} (₹${totalAmount.toLocaleString('en-IN')}) - ${recipientName}`;
+        const adminHtml = buildQueryBookingEmailHtml(bookingData, recipientName, true);
+
+        mailJetConf(ADMIN_EMAIL, ADMIN_NAME, adminSubject, adminHtml)
+            .then(() => {
+                console.log(`[Email] Query booking copy sent to Admin (${ADMIN_EMAIL}) for Booking #${bookingId}`);
+            })
+            .catch((err) => {
+                console.error(`[Email Error] Failed to send query booking copy to admin (${ADMIN_EMAIL}):`, err?.message || err);
+            });
+    }
+
+    // 3. Send WhatsApp booking notification if customer phone number is available
+    const customerPhone = bookingData.customer_phone || bookingData.phone || bookingData.whatsapp_number || bookingData.user_phone || bookingData.user_account_phone;
+    if (customerPhone) {
+        sendWhatsAppBookingConfirmation(customerPhone, recipientName, bookingData)
+            .then(() => {
+                console.log(`[WhatsApp] Booking query notification sent to ${customerPhone} for Booking #${bookingId}`);
+            })
+            .catch((err) => {
+                console.error(`[WhatsApp Error] Failed to send booking query WhatsApp to ${customerPhone}:`, err?.message || err);
+            });
+    }
+};
+
+/**
  * Sends booking details email to ADMIN ONLY when someone submits the booking form (inquiry request).
  */
 const sendAdminBookingInquiryEmail = (bookingData) => {
@@ -200,8 +252,10 @@ function generateReferralCode(length = 8) {
 module.exports = {
     sendOtp,
     sendPaidBookingInvoiceDualEmail,
+    sendQueryBookingDualEmail,
     sendAdminBookingInquiryEmail,
     sendBookingConfirmationEmail,
+    sendCustomEnquiryConfirmationHtml: sendCustomEnquiryConfirmationEmail,
     sendCustomEnquiryConfirmationEmail,
     validateEmail,
     isValidPhoneNumber,

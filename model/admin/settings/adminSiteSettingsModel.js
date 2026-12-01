@@ -2,6 +2,10 @@ const connection = require('../../../Connection');
 const md5 = require('md5');
 const { buildCondition } = require('../../../helper/modelHelper');
 
+// Ensure google_business_profile_url column exists on site_settings and sundarban_settings
+connection.query(`ALTER TABLE site_settings ADD COLUMN google_business_profile_url VARCHAR(500) NULL`, () => {});
+connection.query(`ALTER TABLE sundarban_settings ADD COLUMN google_business_profile_url VARCHAR(500) NULL`, () => {});
+
 
 function getParticularSiteSettingsModel(condition) {
     const customcondition = buildCondition(condition);

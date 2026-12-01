@@ -134,6 +134,7 @@ function getSearchPostsLatestModel(searchKeyword, limit = 5) {
         LEFT JOIN tags t ON pt.tag_id = t.id
         WHERE 
             p.status = 1 -- Assumes 1 means published/active
+            AND p.platform = 'deltasafari'
             AND (
                 p.title LIKE ? 
                 OR p.summary LIKE ? 
@@ -159,8 +160,7 @@ function getTotalCategoryBlogsModel() {
     return new Promise((resolve, reject) => {
         connection.query(`SELECT c.name, c.slug, COUNT(p.id) AS total_blogs
             FROM categories c
-            LEFT JOIN posts p ON c.id = p.category_id
-            WHERE p.status = 1
+            INNER JOIN posts p ON c.id = p.category_id AND p.status = 1 AND p.platform = 'deltasafari'
             GROUP BY c.id LIMIT 5`, (err, rows) => {
             if (err) {
                 reject(new Error("Something went worng in database!" + err?.message));
@@ -180,8 +180,9 @@ function getTrendingBlogsModel() {
             FROM posts p
             LEFT JOIN categories c ON p.category_id = c.id
             LEFT JOIN post_likes l ON p.id = l.post_id 
+            WHERE p.status = 1 AND p.platform = 'deltasafari'
             GROUP BY p.id
-            ORDER BY total_likes DESC
+            ORDER BY total_likes DESC, p.id DESC
             LIMIT 3`, (err, rows) => {
             if (err) {
                 reject(new Error("Something went worng in database!" + err?.message));

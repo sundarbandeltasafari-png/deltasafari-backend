@@ -679,8 +679,13 @@ const sendWhatsAppBookingConfirmation = async (toPhoneNumber, customerName, book
     const travelers = bookingData.total_travelers || bookingData.number_of_guest || (Number(bookingData.adults || 1) + Number(bookingData.children || 0));
     const guestsText = `${travelers} Guest${travelers > 1 ? 's' : ''}`;
     const totalAmount = Number(bookingData.total_cost || bookingData.amount || 0);
-    const advancePaid = Number(bookingData.advance_received !== undefined && bookingData.advance_received !== null ? bookingData.advance_received : totalAmount);
-    const dueAmount = Number(bookingData.total_due_amount !== undefined && bookingData.total_due_amount !== null ? bookingData.total_due_amount : 0);
+    const isPaid = (bookingData.payment_status === 'PAID' || Number(bookingData.payment_status) === 1);
+    const advancePaid = isPaid 
+        ? Number(bookingData.advance_received !== undefined && bookingData.advance_received !== null ? bookingData.advance_received : totalAmount)
+        : 0;
+    const dueAmount = isPaid 
+        ? Number(bookingData.total_due_amount !== undefined && bookingData.total_due_amount !== null ? bookingData.total_due_amount : 0)
+        : totalAmount;
 
     const cleanPhone = normalizePhoneNumber(toPhoneNumber);
     if (!cleanPhone) {
@@ -704,7 +709,9 @@ const sendWhatsAppBookingConfirmation = async (toPhoneNumber, customerName, book
     if (!sendResult?.success) {
         console.warn(`[WhatsApp Booking Confirmation Warning] Template confirm_booking notice: ${sendResult?.error || 'N/A'}. Delivering via Cloud message fallback...`);
         const siteDomain = String(bookingData.platform || '').includes('sundarban') ? 'sundarbandeltasafari.com' : 'deltasafari.in';
-        const crmTemplateText = `Dear ${name}, 👋\n\nGreetings from Delta Safari!\n\nYour advance payment has been received successfully, and your booking is CONFIRMED. 🎉\n\n📄 Invoice No: ${invoiceNo}\n🏝️ Package: ${packageName}\n🗓️ Travel Date: ${travelDate}\n👥 Guests: ${guestsText}\n\n💰 Payment Summary:\n• Advance Paid: ₹${advancePaid.toLocaleString('en-IN')}\n• Balance Due on Tour: ₹${dueAmount.toLocaleString('en-IN')}\n\n✅ Status: CONFIRMED\n\nThank you for choosing Delta Safari! You will receive detailed travel instructions and your assigned tour manager details prior to departure.\n\n🌐 Website: ${siteDomain}\n📞 Support: +91 7029533240`;
+        const crmTemplateText = isPaid
+            ? `Dear ${name}, 👋\n\nGreetings from Delta Safari!\n\nYour payment has been received successfully, and your booking is CONFIRMED. 🎉\n\n📄 Invoice No: ${invoiceNo}\n🏝️ Package: ${packageName}\n🗓️ Travel Date: ${travelDate}\n👥 Guests: ${guestsText}\n\n💰 Payment Summary:\n• Paid in Full: ₹${advancePaid.toLocaleString('en-IN')}\n• Balance Due: ₹${dueAmount.toLocaleString('en-IN')}\n\n✅ Status: CONFIRMED & PAID\n\nThank you for choosing Delta Safari! You will receive detailed travel instructions and your assigned tour manager details prior to departure.\n\n🌐 Website: ${siteDomain}\n📞 Support: +91 7029533240`
+            : `Dear ${name}, 👋\n\nGreetings from Delta Safari!\n\nYour safari reservation query has been received successfully! 🌿\n\n📄 Reservation Ref: ${invoiceNo}\n🏝️ Package: ${packageName}\n🗓️ Travel Date: ${travelDate}\n👥 Guests: ${guestsText}\n\n💰 Payment Summary:\n• Status: UNPAID (Query Booking / Pay on Boarding)\n• Advance Paid: ₹0\n• Total Payable on Boarding: ₹${totalAmount.toLocaleString('en-IN')}\n\nOur tour manager will connect with you to confirm your safari details and pickup location.\n\n🌐 Website: ${siteDomain}\n📞 Support: +91 7029533240`;
         sendResult = await sendWhatsAppCloudMessage(cleanPhone, crmTemplateText);
     }
 

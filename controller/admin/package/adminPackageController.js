@@ -39,67 +39,106 @@ const createPackage = asyncHandler(async (req, res, next) => {
             });
         }
 
+        const normalizePlatform = (val) => {
+            const cleaned = String(val || '').trim().toLowerCase();
+            return ['both', 'deltasafari', 'sundarban'].includes(cleaned) ? cleaned : 'both';
+        };
+        const toArray = (val) => {
+            if (val === undefined || val === null || val === '') return [];
+            return Array.isArray(val) ? val : [val];
+        };
+        const rawInclusions = toArray(body?.inclusions ?? body?.['inclusions[]']);
+        const rawExclusions = toArray(body?.exclusions ?? body?.['exclusions[]']);
+        const rawDays = toArray(body?.days ?? body?.['days[]']);
+        const rawPolicies = toArray(body?.policies ?? body?.['policies[]']);
+        const parsedCategory = body?.category ? Number(body.category) : 1;
+        const resolvedPkgType = body?.pkg_type
+            ? Number(body.pkg_type)
+            : (parsedCategory === 3 ? 2 : 1);
+
         const payload = {
             title: body?.name,
             description: body?.description,
-            sort_order: body?.sort_order,
+            sort_order: Number(body?.sort_order) || 1,
             meta_title: body?.meta_title,
             meta_description: body?.meta_description,
-            tags: body?.tags,
+            tags: Array.isArray(body?.tags) ? body.tags.join(',') : body?.tags,
             slug: generatedSlug,
             to_destination: body?.to_destination,
             from_destination: body?.from_destination,
             city: body?.city && !isNaN(Number(body.city)) && Number(body.city) > 0 ? Number(body.city) : null,
-            duration_days: body?.duration_days,
-            duration_nights: body?.duration_nights,
-            base_price: body?.base_price,
-            discount: body?.discount,
-            discount_type: body?.discount_type,
-            actual_price: body?.actual_price,
-            agent_discount: body?.agent_discount || 0,
-            agent_actual_price: body?.agent_actual_price || body?.actual_price,
+            duration_days: Number(body?.duration_days) || 1,
+            duration_nights: Number(body?.duration_nights) || 0,
+            base_price: Number(body?.base_price) || 0,
+            discount: Number(body?.discount) || 0,
+            discount_type: body?.discount_type || 'percentage',
+            actual_price: Number(body?.actual_price) || Number(body?.base_price) || 0,
+            agent_discount: Number(body?.agent_discount) || 0,
+            agent_actual_price: Number(body?.agent_actual_price) || Number(body?.actual_price) || Number(body?.base_price) || 0,
             user_commission: body?.user_commission !== undefined ? Number(body.user_commission) : 500.00,
-            package_type: body?.category,
-            platform: body?.platform || 'both',
-            inclusions: JSON.stringify(body?.inclusions),
-            exclusions: JSON.stringify(body?.exclusions)
+            package_type: parsedCategory,
+            pkg_type: resolvedPkgType,
+            platform: normalizePlatform(body?.platform),
+            status: body?.status !== undefined && body?.status !== '' ? Number(body.status) : 1,
+            inclusions: JSON.stringify(rawInclusions),
+            exclusions: JSON.stringify(rawExclusions)
         };
         const package = await createPackageModel(payload);
         if (!package.insertId) {
             const error = new Error('Package is not created. Please add required fields');
             res.status(401);
-            next(error);
+            return next(error);
         }
 
-        const itinerariesResponse = body?.days && body?.days?.length > 0 && Promise.all(body?.days?.map(async (dayData) => {
-            const day = JSON.parse(dayData)
-            const dayNumber = day?.dayNumber || day?.day_number;
-            const itineraries = {
-                package_id: package.insertId,
-                day_number: dayNumber,
-                title: day?.title,
-                roadmap: JSON.stringify(day?.roadmap),
-                details: day?.details
-            }
-            return await createPackageItinerariesModel(itineraries);
-        }))
+        const itinerariesResponse = rawDays.length > 0
+            ? await Promise.all(rawDays.map(async (dayData) => {
+                const day = typeof dayData === 'string' ? JSON.parse(dayData) : dayData;
+                const dayNumber = day?.dayNumber || day?.day_number || 1;
+                const itineraries = {
+                    package_id: package.insertId,
+                    day_number: dayNumber,
+                    title: day?.title,
+                    roadmap: JSON.stringify(day?.roadmap || []),
+                    details: day?.details || ''
+                };
+                return await createPackageItinerariesModel(itineraries);
+            }))
+            : [];
 
-        const policiesResponse = body?.policies && body?.policies?.length > 0 && Promise.all(body?.policies?.map(async (policyData) => {
-            const policy = JSON.parse(policyData)
-            const policies = {
-                package_id: package.insertId,
-                title: policy?.title,
-                bullets: JSON.stringify(policy?.bullets)
-            }
-            return await createPackagePoliciesModel(policies);
-        }))
+        const policiesResponse = rawPolicies.length > 0
+            ? await Promise.all(rawPolicies.map(async (policyData) => {
+                const policy = typeof policyData === 'string' ? JSON.parse(policyData) : policyData;
+                const policies = {
+                    package_id: package.insertId,
+                    title: policy?.title,
+                    bullets: JSON.stringify(policy?.bullets || [])
+                };
+                return await createPackagePoliciesModel(policies);
+            }))
+            : [];
 
-        const imageAssets = req.files['images[]'] && req.files['images[]'].length > 0 && Promise.all(req.files['images[]'].map(async (imageFile) => {
-            return await createPackageAssetsModel({ path: imageFile.path, package_id: package.insertId });
-        }));
-        const videoAssets = req.files['videos[]'] && req.files['videos[]'].length > 0 && Promise.all(req.files['videos[]'].map(async (videoFile) => {
-            return await createPackageAssetsModel({ path: videoFile.path, package_id: package.insertId, type: 2 });
-        }));
+        const uploadedImages = req.files?.['images[]'] || [];
+        const uploadedVideos = req.files?.['videos[]'] || [];
+        const imageAssets = uploadedImages.length > 0
+            ? await Promise.all(uploadedImages.map(async (imageFile) => {
+                return await createPackageAssetsModel({
+                    path: String(imageFile.path || '').replace(/\\/g, '/'),
+                    package_id: package.insertId,
+                    type: 1,
+                    status: 1
+                });
+            }))
+            : [];
+        const videoAssets = uploadedVideos.length > 0
+            ? await Promise.all(uploadedVideos.map(async (videoFile) => {
+                return await createPackageAssetsModel({
+                    path: String(videoFile.path || '').replace(/\\/g, '/'),
+                    package_id: package.insertId,
+                    type: 2,
+                    status: 1
+                });
+            }))
+            : [];
 
         // Link Reference Hotels
         let hotelIds = [];
@@ -193,30 +232,49 @@ const editPackage = asyncHandler(async (req, res, next) => {
             });
         }
 
+        const normalizePlatform = (val) => {
+            const cleaned = String(val || '').trim().toLowerCase();
+            return ['both', 'deltasafari', 'sundarban'].includes(cleaned) ? cleaned : 'both';
+        };
+        const toArray = (val) => {
+            if (val === undefined || val === null || val === '') return [];
+            return Array.isArray(val) ? val : [val];
+        };
+        const rawInclusions = toArray(body?.inclusions ?? body?.['inclusions[]']);
+        const rawExclusions = toArray(body?.exclusions ?? body?.['exclusions[]']);
+        const rawDays = toArray(body?.days ?? body?.['days[]']);
+        const rawPolicies = toArray(body?.policies ?? body?.['policies[]']);
+        const rawDelAssets = toArray(body?.delAssets ?? body?.['delAssets[]']);
+        const parsedCategory = body?.category ? Number(body.category) : 1;
+        const resolvedPkgType = body?.pkg_type
+            ? Number(body.pkg_type)
+            : (parsedCategory === 3 ? 2 : 1);
+
         const payload = {
             title: body?.name,
             description: body?.description,
-            sort_order: body?.sort_order,
+            sort_order: Number(body?.sort_order) || 1,
             meta_title: body?.meta_title,
             meta_description: body?.meta_description,
-            tags: body?.tags,
+            tags: Array.isArray(body?.tags) ? body.tags.join(',') : body?.tags,
             slug: generatedSlug,
             to_destination: body?.to_destination,
             from_destination: body?.from_destination,
             city: body?.city && !isNaN(Number(body.city)) && Number(body.city) > 0 ? Number(body.city) : null,
-            duration_days: body?.duration_days,
-            duration_nights: body?.duration_nights,
-            base_price: body?.base_price,
-            discount: body?.discount,
-            discount_type: body?.discount_type,
-            actual_price: body?.actual_price,
-            agent_discount: body?.agent_discount || 0,
-            agent_actual_price: body?.agent_actual_price || body?.actual_price,
+            duration_days: Number(body?.duration_days) || 1,
+            duration_nights: Number(body?.duration_nights) || 0,
+            base_price: Number(body?.base_price) || 0,
+            discount: Number(body?.discount) || 0,
+            discount_type: body?.discount_type || 'percentage',
+            actual_price: Number(body?.actual_price) || Number(body?.base_price) || 0,
+            agent_discount: Number(body?.agent_discount) || 0,
+            agent_actual_price: Number(body?.agent_actual_price) || Number(body?.actual_price) || Number(body?.base_price) || 0,
             user_commission: body?.user_commission !== undefined ? Number(body.user_commission) : 500.00,
-            package_type: body?.category,
-            platform: body?.platform || 'both',
-            inclusions: JSON.stringify(body?.inclusions),
-            exclusions: JSON.stringify(body?.exclusions)
+            package_type: parsedCategory,
+            pkg_type: resolvedPkgType,
+            platform: normalizePlatform(body?.platform),
+            inclusions: JSON.stringify(rawInclusions),
+            exclusions: JSON.stringify(rawExclusions)
         };
         const package = await setPackageModel(payload, { id: packageId });
         if (!package) {
@@ -226,42 +284,64 @@ const editPackage = asyncHandler(async (req, res, next) => {
         }
 
         const deleteItineraries = await deleteItinerariesModel({ package_id: packageId });
-        const itinerariesResponse = deleteItineraries && body?.days && body?.days?.length > 0 && Promise.all(body?.days?.map(async (dayData) => {
-            const day = JSON.parse(dayData)
-            const dayNumber = day?.dayNumber || day?.day_number
-            const itineraries = {
-                package_id: packageId,
-                day_number: dayNumber,
-                title: day?.title,
-                roadmap: JSON.stringify(day?.roadmap),
-                details: day?.details
-            }
-            return await createPackageItinerariesModel(itineraries);
-        }))
+        if (deleteItineraries && rawDays.length > 0) {
+            await Promise.all(rawDays.map(async (dayData) => {
+                const day = typeof dayData === 'string' ? JSON.parse(dayData) : dayData;
+                const dayNumber = day?.dayNumber || day?.day_number || 1;
+                const itineraries = {
+                    package_id: packageId,
+                    day_number: dayNumber,
+                    title: day?.title,
+                    roadmap: JSON.stringify(day?.roadmap || []),
+                    details: day?.details || ''
+                };
+                return await createPackageItinerariesModel(itineraries);
+            }));
+        }
 
         const deletePolicies = await deletePoliciesModel({ package_id: packageId });
-        const policiesResponse = deletePolicies && body?.policies && body?.policies?.length > 0 && Promise.all(body?.policies?.map(async (policyData) => {
-            const policy = JSON.parse(policyData)
-            const policies = {
-                package_id: packageId,
-                title: policy?.title,
-                bullets: JSON.stringify(policy?.bullets)
-            }
-            return await createPackagePoliciesModel(policies);
-        }))
+        if (deletePolicies && rawPolicies.length > 0) {
+            await Promise.all(rawPolicies.map(async (policyData) => {
+                const policy = typeof policyData === 'string' ? JSON.parse(policyData) : policyData;
+                const policies = {
+                    package_id: packageId,
+                    title: policy?.title,
+                    bullets: JSON.stringify(policy?.bullets || [])
+                };
+                return await createPackagePoliciesModel(policies);
+            }));
+        }
 
-        body?.delAssets && Promise.all(body?.delAssets?.map(async (delAsset) => {
-            const delAssets = JSON.parse(delAsset)
-            deleteFile(delAssets.path);
-            await deleteAssets({ id: delAssets.id });
-        }))
+        if (rawDelAssets.length > 0) {
+            await Promise.all(rawDelAssets.map(async (delAsset) => {
+                const delAssets = typeof delAsset === 'string' ? JSON.parse(delAsset) : delAsset;
+                if (delAssets?.path) deleteFile(delAssets.path);
+                if (delAssets?.id) await deleteAssets({ id: delAssets.id });
+            }));
+        }
 
-        const imageAssets = req.files['images[]'] && req.files['images[]'].length > 0 && Promise.all(req.files['images[]'].map(async (imageFile) => {
-            return await createPackageAssetsModel({ path: imageFile.path, package_id: packageId });
-        }));
-        const videoAssets = req.files['videos[]'] && req.files['videos[]'].length > 0 && Promise.all(req.files['videos[]'].map(async (videoFile) => {
-            return await createPackageAssetsModel({ path: videoFile.path, package_id: packageId, type: 2 });
-        }));
+        const uploadedImages = req.files?.['images[]'] || [];
+        const uploadedVideos = req.files?.['videos[]'] || [];
+        if (uploadedImages.length > 0) {
+            await Promise.all(uploadedImages.map(async (imageFile) => {
+                return await createPackageAssetsModel({
+                    path: String(imageFile.path || '').replace(/\\/g, '/'),
+                    package_id: packageId,
+                    type: 1,
+                    status: 1
+                });
+            }));
+        }
+        if (uploadedVideos.length > 0) {
+            await Promise.all(uploadedVideos.map(async (videoFile) => {
+                return await createPackageAssetsModel({
+                    path: String(videoFile.path || '').replace(/\\/g, '/'),
+                    package_id: packageId,
+                    type: 2,
+                    status: 1
+                });
+            }));
+        }
 
         // Update linked reference hotels
         if (body?.hotel_ids !== undefined || body?.reference_hotels !== undefined) {

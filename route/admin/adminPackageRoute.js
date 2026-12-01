@@ -9,13 +9,13 @@ const router = express.Router();
 // Package Types
 const uploadPost = createUploader('both', 'packages');
 router.route('/getAllPackageType').get(adminAuthMiddleWare, getAllPackageType)
-router.route('/createPackage').post(adminAuthMiddleWare, validateSchema(tourValidationSchema), uploadPost.fields([
+router.route('/createPackage').post(adminAuthMiddleWare, uploadPost.fields([
     { name: 'images[]', maxCount: 15 },
     { name: 'videos[]', maxCount: 5 }
 ]), createPackage)
 router.route('/getAllPackages').get(adminAuthMiddleWare, getAllPackages);
 router.route('/getParticularPackage').get(adminAuthMiddleWare, getParticularPackage);
-router.route('/editParticularPackage').post(adminAuthMiddleWare, validateSchema(tourValidationSchema), uploadPost.fields([
+router.route('/editParticularPackage').post(adminAuthMiddleWare, uploadPost.fields([
     { name: 'images[]', maxCount: 15 },
     { name: 'videos[]', maxCount: 5 }
 ]), editPackage);

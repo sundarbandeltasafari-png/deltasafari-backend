@@ -55,6 +55,17 @@ app.use('/uploads', express.static(uploadsPath, {
     fallthrough: true // Allows Express to pass to next route if file is missing on disk
 }));
 
+// Fallback: serve Sundarban website uploads (e.g. blog featured images in uploads/posts)
+const sundarbanUploadsCandidates = [
+    path.join(__dirname, '../sundarban-deltasafari/uploads'),
+    'C:\\xampp\\htdocs\\sundarban-deltasafari\\uploads'
+];
+for (const candidateUploadsPath of sundarbanUploadsCandidates) {
+    if (fs.existsSync(candidateUploadsPath)) {
+        app.use('/uploads', express.static(candidateUploadsPath, { fallthrough: true }));
+    }
+}
+
 // Serve files from sundarban-deltasafari images folder for fallback compatibility
 const sundarbanImagesPath = path.join(__dirname, '../sundarban-deltasafari/images');
 if (fs.existsSync(sundarbanImagesPath)) {
@@ -65,7 +76,9 @@ console.log("Checking Absolute Static Path:", path.resolve(__dirname, 'uploads')
 console.log("Does folder exist?:", fs.existsSync(path.resolve(__dirname, 'uploads')));
 
 const whatsappWebhookRoute = require('./route/whatsappWebhookRoute');
+const facebookLeadWebhookRoute = require('./route/facebookLeadWebhookRoute');
 const adminWhatsappRoute = require('./route/admin/adminWhatsappRoute');
+const adminFacebookLeadRoute = require('./route/admin/adminFacebookLeadRoute');
 const crmFollowupRoute = require('./route/admin/crmFollowupRoute');
 const whatsappMarketingRoute = require('./route/admin/whatsappMarketingRoute');
 const peakDatesRoute = require('./route/admin/peakDatesRoute');
@@ -88,6 +101,11 @@ app.use('/webhook/whatsapp', whatsappWebhookRoute);
 app.use('/api/whatsapp-webhook', whatsappWebhookRoute);
 app.use('/webhook/whatsapp.php', whatsappWebhookRoute);
 
+// Facebook / Meta Lead Ads Direct Webhooks
+app.use('/webhook/facebook-leads', facebookLeadWebhookRoute);
+app.use('/api/facebook-leads-webhook', facebookLeadWebhookRoute);
+app.use('/webhook/facebook', facebookLeadWebhookRoute);
+
 app.use('/auth', authRoute)
 app.use('/api/auth', authRoute)
 app.use('/user', userRoute)
@@ -104,6 +122,8 @@ app.use('/api/contact-queries', contactQueryRoute)
 
 // Admin
 app.use('/admin', adminAuthRoute)
+app.use('/admin/blogs', require('./route/admin/adminBlogRoute'))
+app.use('/api/admin/blogs', require('./route/admin/adminBlogRoute'))
 app.use('/admin/sundarban', require('./route/admin/adminSundarbanRoute'))
 app.use('/api/admin/sundarban', require('./route/admin/adminSundarbanRoute'))
 app.use('/admin/user', adminUserRoute)
@@ -129,6 +149,8 @@ app.use('/admin/crm/chat', chatRoute)
 app.use('/admin/chat', chatRoute)
 app.use('/admin/crm/booking-users', bookingUsersRoute)
 app.use('/admin/booking-users', bookingUsersRoute)
+app.use('/admin/crm/facebook-leads', adminFacebookLeadRoute)
+app.use('/api/admin/crm/facebook-leads', adminFacebookLeadRoute)
 
 // 404
 app.use('/{*path}', (req, res) => {

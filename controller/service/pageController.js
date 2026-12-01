@@ -46,7 +46,10 @@ const getAllBlogs = asyncHandler(async (req, res, next) => {
         const lang = req.cookies['lang'] || req?.query?.lang;
         const lastId = req?.query?.id;
         const cat = req?.query?.cat;
-        const blogs = await getAllBlogsConditionModel(lastId ? (cat ? {'categories.slug': cat, 'posts.status': 1, 'posts.id <': lastId } : { 'posts.status': 1, 'posts.id <': lastId }) : (cat ? { 'posts.status': 1, 'categories.slug': cat} : { 'posts.status': 1 }));
+        const cond = { 'posts.status': 1, 'posts.platform': 'deltasafari' };
+        if (cat) cond['categories.slug'] = cat;
+        if (lastId) cond['posts.id <'] = lastId;
+        const blogs = await getAllBlogsConditionModel(cond);
         if (blogs.length == 0) {
             return res.status(200).json({ status: true, msg: 'No Post Found!', blogs: [] })
         }
@@ -62,7 +65,7 @@ const getParticularBlog = asyncHandler(async (req, res, next) => {
         if (!blogId) {
             return res.status(200).json({ status: false, msg: 'No blog name found.' })
         }
-        const blog = await getParticularBlogsConditionModel({ 'posts.status': 1, 'posts.id': blogId });
+        const blog = await getParticularBlogsConditionModel({ 'posts.status': 1, 'posts.platform': 'deltasafari', 'posts.id': blogId });
         return res.status(200).json({ status: true, msg: 'Particular blog found!', blog: blog })
     } catch (error) {
         next(error)

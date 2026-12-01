@@ -15,7 +15,7 @@ const getHomeDestination = asyncHandler(async (req, res) => {
 
 const getHomePosts = asyncHandler(async (req, res) => {
     try {
-        const posts = await getHomePostsModel({ status: 1 });
+        const posts = await getHomePostsModel({ status: 1, platform: 'deltasafari' });
         return res.status(200).json({ status: true, msg: 'Top trending and top destination', posts: posts })
     } catch (error) {
         console.log(error);

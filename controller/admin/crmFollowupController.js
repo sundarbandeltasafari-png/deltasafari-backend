@@ -44,6 +44,7 @@ const saveLeadFollowup = asyncHandler(async (req, res, next) => {
             package_rate,
             extra_note,
             next_followup_date,
+            is_quiet,
             is_converted
         } = req.body;
 
@@ -91,6 +92,7 @@ const saveLeadFollowup = asyncHandler(async (req, res, next) => {
             package_rate,
             extra_note,
             next_followup_date,
+            is_quiet,
             is_converted,
             admin_user_id: currentUserId
         });
@@ -375,6 +377,7 @@ const getFollowupsList = asyncHandler(async (req, res, next) => {
         const lead_type = req.query.lead_type || '';
         const is_today_only = req.query.is_today_only === 'true' || req.query.today === 'true';
         const is_converted = req.query.is_converted || req.query.converted || '';
+        const is_quiet = req.query.is_quiet || '';
         const from_date = req.query.from_date || '';
         const to_date = req.query.to_date || '';
         const date_filter_type = req.query.date_filter_type || 'next_followup';
@@ -390,6 +393,7 @@ const getFollowupsList = asyncHandler(async (req, res, next) => {
             lead_type,
             is_today_only,
             is_converted,
+            is_quiet,
             from_date,
             to_date,
             date_filter_type,

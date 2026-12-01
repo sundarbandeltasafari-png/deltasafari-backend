@@ -394,7 +394,7 @@ const runMigration = async () => {
                     rating: 5,
                     review_date: '05 May 2026',
                     title: 'Hardworking & Reliable Service',
-                    review_text: 'Before starting his own travel business, he worked as an employee at Sundarban Bubai Travels. When he left to start his own venture, I initially had some doubts about whether he would be able to organize tours professionally. However, after referring several guests to him, I received excellent feedback from all of them regarding his service, planning, and hospitality.',
+                    review_text: 'Before starting his own travel business, he worked as an employee at Sandip Halder. When he left to start his own venture, I initially had some doubts about whether he would be able to organize tours professionally. However, after referring several guests to him, I received excellent feedback from all of them regarding his service, planning, and hospitality.',
                     google_review_url: 'https://www.google.com/search?q=Delta+Safari+Reviews',
                     is_featured: 1,
                     sort_order: 5
