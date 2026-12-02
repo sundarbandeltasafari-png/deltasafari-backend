@@ -8,6 +8,26 @@ const slugify = require('slugify');
 const { urlDecode } = require('../../../helper/urlHelper');
 const { deleteFile } = require('../../../helper/deleteHelper');
 
+const decodeTextField = (val) => {
+    if (val === null || val === undefined) return '';
+    if (typeof val === 'string') return val;
+    if (Buffer.isBuffer(val)) return val.toString('utf8');
+    if (typeof val === 'object') {
+        if (val.type === 'Buffer' && Array.isArray(val.data)) {
+            return Buffer.from(val.data).toString('utf8');
+        }
+        if (ArrayBuffer.isView(val)) {
+            return Buffer.from(val.buffer, val.byteOffset, val.byteLength).toString('utf8');
+        }
+        if (typeof val.html === 'string') return val.html;
+        if (typeof val.content === 'string') return val.content;
+        if (typeof val.details === 'string') return val.details;
+        if (typeof val.text === 'string') return val.text;
+        return '';
+    }
+    return String(val);
+};
+
 
 const getAllPackageType = asyncHandler(async (req, res, next) => {
     try {
@@ -91,15 +111,15 @@ const createPackage = asyncHandler(async (req, res, next) => {
         }
 
         const itinerariesResponse = rawDays.length > 0
-            ? await Promise.all(rawDays.map(async (dayData) => {
+            ? await Promise.all(rawDays.map(async (dayData, idx) => {
                 const day = typeof dayData === 'string' ? JSON.parse(dayData) : dayData;
-                const dayNumber = day?.dayNumber || day?.day_number || 1;
+                const dayNumber = Number(day?.dayNumber || day?.day_number) || (idx + 1);
                 const itineraries = {
                     package_id: package.insertId,
                     day_number: dayNumber,
-                    title: day?.title,
-                    roadmap: JSON.stringify(day?.roadmap || []),
-                    details: day?.details || ''
+                    title: decodeTextField(day?.title),
+                    roadmap: typeof day?.roadmap === 'string' ? day.roadmap : JSON.stringify(Array.isArray(day?.roadmap) ? day.roadmap : []),
+                    details: decodeTextField(day?.details)
                 };
                 return await createPackageItinerariesModel(itineraries);
             }))
@@ -193,7 +213,15 @@ const getParticularPackage = asyncHandler(async (req, res, next) => {
         if (!package) {
             return res.status(400).json({ status: false, msg: 'No package found!' })
         }
-        package.itineraries = await getAllPackageItinerariesModel({ package_id: package?.id });
+        const rawItineraries = await getAllPackageItinerariesModel({ package_id: package?.id });
+        package.itineraries = (rawItineraries || []).map((it, idx) => ({
+            ...it,
+            day_number: Number(it?.day_number || it?.dayNumber) || (idx + 1),
+            dayNumber: Number(it?.day_number || it?.dayNumber) || (idx + 1),
+            title: decodeTextField(it?.title),
+            details: decodeTextField(it?.details),
+        }));
+        package.description = decodeTextField(package?.description);
         package.assets = await getAllPackageAssetsModel({ package_id: package?.id });
         package.policies = await getAllPackagePoliciesModel({ package_id: package?.id });
         package.reference_hotels = await getPackageReferenceHotelsModel(package?.id);
@@ -285,15 +313,15 @@ const editPackage = asyncHandler(async (req, res, next) => {
 
         const deleteItineraries = await deleteItinerariesModel({ package_id: packageId });
         if (deleteItineraries && rawDays.length > 0) {
-            await Promise.all(rawDays.map(async (dayData) => {
+            await Promise.all(rawDays.map(async (dayData, idx) => {
                 const day = typeof dayData === 'string' ? JSON.parse(dayData) : dayData;
-                const dayNumber = day?.dayNumber || day?.day_number || 1;
+                const dayNumber = Number(day?.dayNumber || day?.day_number) || (idx + 1);
                 const itineraries = {
                     package_id: packageId,
                     day_number: dayNumber,
-                    title: day?.title,
-                    roadmap: JSON.stringify(day?.roadmap || []),
-                    details: day?.details || ''
+                    title: decodeTextField(day?.title),
+                    roadmap: typeof day?.roadmap === 'string' ? day.roadmap : JSON.stringify(Array.isArray(day?.roadmap) ? day.roadmap : []),
+                    details: decodeTextField(day?.details)
                 };
                 return await createPackageItinerariesModel(itineraries);
             }));
@@ -443,6 +471,13 @@ const duplicatePackage = asyncHandler(async (req, res, next) => {
 
         packagePayload.title = newTitle;
         packagePayload.slug = generatedSlug;
+        packagePayload.description = decodeTextField(packagePayload.description);
+        if (packagePayload.inclusions && typeof packagePayload.inclusions !== 'string') {
+            packagePayload.inclusions = JSON.stringify(packagePayload.inclusions);
+        }
+        if (packagePayload.exclusions && typeof packagePayload.exclusions !== 'string') {
+            packagePayload.exclusions = JSON.stringify(packagePayload.exclusions);
+        }
 
         // Insert duplicated package
         const newPackage = await createPackageModel(packagePayload);
@@ -452,12 +487,17 @@ const duplicatePackage = asyncHandler(async (req, res, next) => {
             return res.status(500).json({ status: false, msg: 'Failed to create duplicate package.' });
         }
 
-        // Duplicate itineraries
+        // Duplicate itineraries (decode LONGBLOB Buffer JSON back to UTF-8 string so MySQL never stores "[object Object]")
         const itineraries = await getAllPackageItinerariesModel({ package_id: packageId });
         if (itineraries && itineraries.length > 0) {
             await Promise.all(itineraries.map(async (item) => {
                 const { id, created_at, updated_at, created_on, updated_on, package_id, ...itinData } = item;
                 itinData.package_id = newPackageId;
+                itinData.title = decodeTextField(itinData.title);
+                itinData.details = decodeTextField(itinData.details);
+                if (itinData.roadmap && typeof itinData.roadmap !== 'string') {
+                    itinData.roadmap = JSON.stringify(itinData.roadmap);
+                }
                 return await createPackageItinerariesModel(itinData);
             }));
         }
@@ -468,6 +508,10 @@ const duplicatePackage = asyncHandler(async (req, res, next) => {
             await Promise.all(policies.map(async (item) => {
                 const { id, created_at, updated_at, created_on, updated_on, package_id, ...polData } = item;
                 polData.package_id = newPackageId;
+                polData.title = decodeTextField(polData.title);
+                if (polData.bullets && typeof polData.bullets !== 'string') {
+                    polData.bullets = JSON.stringify(polData.bullets);
+                }
                 return await createPackagePoliciesModel(polData);
             }));
         }

@@ -164,7 +164,7 @@ function createPackageItinerariesModel(packageData) {
 function getAllPackageItinerariesModel(condition) {
     const customCondition = buildCondition(condition);
     return new Promise((resolve, reject) => {
-        connection.query(`SELECT * FROM package_itineraries ${customCondition} ORDER BY id DESC`, (err, rows) => {
+        connection.query(`SELECT * FROM package_itineraries ${customCondition} ORDER BY day_number ASC, id ASC`, (err, rows) => {
             if (err) {
                 reject(new Error("Something went worng in database!" + err?.message));
             }
